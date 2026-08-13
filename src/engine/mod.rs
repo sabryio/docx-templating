@@ -4,8 +4,13 @@
 //! and render plan generation.
 
 pub(crate) mod conversion;
+pub(crate) mod evaluator;
 pub(crate) mod path;
+pub(crate) mod plan;
 pub(crate) mod truthiness;
+
+pub use evaluator::evaluate_to_plan;
+pub use plan::{RenderPlan, TextReplacement};
 
 /// Render error type.
 #[derive(Debug, thiserror::Error)]

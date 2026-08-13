@@ -3,11 +3,5 @@
 //! This module applies render plans to XML, performing text replacement,
 //! paragraph/row duplication, and block removal while maintaining DOCX validity.
 //!
-//! ## Phase 5-8 Implementation
-//!
-//! - Inline text replacement
-//! - Paragraph-level conditionals and loops
-//! - Table-row loops
-//! - XML validity preservation
-
-// Placeholder - will be implemented in Phase 5+
+//! Phase 5: Inline replacements are applied directly in template.rs
+//! Phase 6+: Paragraph-level conditionals and loops will be implemented here

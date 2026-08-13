@@ -19,8 +19,8 @@ expression: nodes
             ),
             span: Span {
                 part: "<input>",
-                start: 13,
-                end: 0,
+                start: 0,
+                end: 13,
             },
         },
     ),

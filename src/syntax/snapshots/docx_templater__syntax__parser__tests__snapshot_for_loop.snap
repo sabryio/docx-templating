@@ -29,15 +29,15 @@ expression: nodes
                         ),
                         span: Span {
                             part: "<input>",
-                            start: 20,
-                            end: 12,
+                            start: 23,
+                            end: 31,
                         },
                     },
                 ),
             ],
             span: Span {
                 part: "<input>",
-                start: 43,
+                start: 0,
                 end: 0,
             },
         },

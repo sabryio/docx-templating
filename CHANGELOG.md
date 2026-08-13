@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test infrastructure with fixture system
 - Documentation: README, SPECIFICATION, CHANGELOG
 
+### Phase 5 - Inline Variable Replacement MVP (Complete)
+
+- ✅ `Template<S: PackageSource>` struct with parse-once-at-load-time design
+- ✅ `Template::from_path()`, `from_reader()`, `from_bytes()` constructors
+- ✅ `Template::with_options()` builder method for configuring rendering behavior
+- ✅ `Template::render(context)` → `RenderedDocument` (complete in-memory DOCX)
+- ✅ `RenderedDocument` with `write_to_file()`, `as_bytes()`, `into_bytes()`
+- ✅ `TemplateOptions` with `MissingValuePolicy` (Error / Empty / KeepPlaceholder)
+- ✅ `RenderPlan` and `TextReplacement` offset-based intermediate representation
+- ✅ `evaluate_to_plan()` — AST evaluation against Context producing RenderPlan
+- ✅ `apply_plan_to_xml()` — maps offsets to XML nodes via TextPlane, applies replacements
+- ✅ All user text XML-escaped automatically via existing Phase 2 infrastructure
+- ✅ Split-placeholder support inherited from Phase 2 TextPlane
+- ✅ Parser span tracking fixed: switched from `input.len()` (backwards) to `LocatingSlice` + `current_token_start()` (correct forward offsets)
+- ✅ Snapshot tests updated to reflect corrected spans (12 snapshots regenerated)
+- **Tests:** 24 new tests (7 template + 8 evaluator + 5 plan + 4 rendered/options); total 181 lib + 8 integration + 16 doc = **205 passing**
+
 ### Phase 2 - XML Text Normalization (Complete)
 
 - ✅ `names.rs` — `W_NAMESPACE` constant and `is_w_element()` namespace-aware helper

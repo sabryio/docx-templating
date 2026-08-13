@@ -6,7 +6,7 @@ use serde_json::Value;
 ///
 /// Falsy values: `null`, `false`, `0`, `""`, `[]`, `{}`
 /// Truthy values: all others
-#[allow(dead_code)] // Used in Phase 5
+#[allow(dead_code)] // Used in Phase 6 for conditionals
 pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

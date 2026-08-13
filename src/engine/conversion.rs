@@ -9,7 +9,6 @@ use serde_json::Value;
 /// - `Number`: formatted (integers without decimal, floats with decimal point)
 /// - `Boolean`: "true" or "false"
 /// - `Null`/`Array`/`Object`: error (cannot convert to text)
-#[allow(dead_code)] // Used in Phase 5
 pub(crate) fn value_to_string(value: &Value) -> crate::Result<String> {
     match value {
         Value::String(s) => Ok(s.clone()),

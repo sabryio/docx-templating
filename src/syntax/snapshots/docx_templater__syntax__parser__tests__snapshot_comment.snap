@@ -8,8 +8,8 @@ expression: nodes
             text: " This is a comment ",
             span: Span {
                 part: "<input>",
-                start: 23,
-                end: 0,
+                start: 0,
+                end: 23,
             },
         },
     ),

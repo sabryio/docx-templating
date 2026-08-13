@@ -351,7 +351,6 @@ mod tests {
         let output = apply_replacements(xml, &replacements, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
-        eprintln!("output_str = {}", output_str);
         assert!(output_str.contains("Ada &amp; Co"));
     }
 

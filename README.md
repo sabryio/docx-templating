@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## ⚠️ Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 3 complete — Template Syntax Parser)
+**Current Version:** 0.0.1 (Phase 5 complete — Inline Variable Replacement MVP)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -14,18 +14,18 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 1:** Package Foundation (ZIP/OPC handling)
 - ✅ **Phase 2:** XML Text Normalization
 - ✅ **Phase 3:** Template Syntax Parser
-- ⬜ **Phase 4:** Context and Data Lookup (in progress)
-- ⬜ **Phase 5:** Inline Variable Replacement → **v0.1.0 MVP**
+- ✅ **Phase 4:** Context and Data Lookup
+- ✅ **Phase 5:** Inline Variable Replacement → **v0.1.0 MVP**
+- ⬜ **Phase 6:** Conditionals (v0.2.0)
+- ⬜ **Phase 7:** Loops (v0.3.0)
 
 ## Planned Features
 
-- **Variable replacement:** `{{user.name}}` with nested path support
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
 - **Loops:** `{% for item in items %} ... {% endfor %}`
 - **Multi-part processing:** Headers, footers, footnotes
-- **Safe XML handling:** Automatic escaping, no injection vulnerabilities
 
-## Planned Usage (v0.1.0)
+## Usage
 
 ```rust
 use docx_templater::Template;
@@ -41,6 +41,18 @@ let output = Template::from_path("template.docx")?
     .render(data)?;
 
 output.write_to_file("output.docx")?;
+```
+
+### Missing Value Policy
+
+Control what happens when a variable path is not found in the context:
+
+```rust
+use docx_templater::{Template, TemplateOptions, MissingValuePolicy};
+
+let template = Template::from_path("template.docx")?
+    .with_options(TemplateOptions::default()
+        .missing_value_policy(MissingValuePolicy::Empty)); // or Error (default), KeepPlaceholder
 ```
 
 ## What's Built So Far
@@ -81,6 +93,25 @@ output.write_to_file("output.docx")?;
 - Snapshot testing with `insta` for AST verification (12 snapshots)
 - Parser completely DOCX-independent (testable with plain strings)
 
+### Phase 4 — Context and Data Lookup
+
+- `Context` struct wrapping `serde_json::Value` with `from_json()` and `from_serialize()` constructors
+- Path resolution: `context.resolve(&path)` traversing dot-notation and array-index paths
+- Truthiness evaluation: `is_truthy()` per BR-020/BR-021 (falsy: `null`, `false`, `0`, `""`, `[]`, `{}`)
+- Value-to-string conversion: `value_to_string()` for template insertion (rejects null/array/object)
+- `TemplateOptions` with configurable `MissingValuePolicy` (Error / Empty / KeepPlaceholder)
+
+### Phase 5 — Inline Variable Replacement (MVP)
+
+- `Template<S: PackageSource>` with `from_path()`, `from_reader()`, `from_bytes()` constructors
+- Parse-once at load time: AST parsed during construction, validated before first render
+- `template.render(context)` → `RenderedDocument` (complete DOCX in memory)
+- `RenderedDocument::write_to_file()`, `as_bytes()`, `into_bytes()`
+- Offset-based `RenderPlan` keeps engine layer independent of XML/DOCX details
+- Split-placeholder support: `{{user.` across multiple `<w:t>` nodes stitched correctly
+- All replacement text XML-escaped automatically
+- Bug fixed: winnow parser now uses `LocatingSlice` for correct forward-counting spans
+
 ## Architecture
 
 The library is organized into four layers:
@@ -96,6 +127,10 @@ The library is organized into four layers:
 src/
 ├── lib.rs                 # Public re-exports, crate docs
 ├── error.rs               # Top-level error types
+├── options.rs             # TemplateOptions, MissingValuePolicy (Phase 5 ✅)
+├── rendered.rs            # RenderedDocument output wrapper (Phase 5 ✅)
+├── template.rs            # Template<S> orchestration, loading, render() (Phase 5 ✅)
+├── context.rs             # Context and path resolution (Phase 4 ✅)
 ├── package/               # ZIP/OPC package handling (Phase 1 ✅)
 │   ├── source.rs          # PackageSource trait
 │   ├── writer.rs          # PackageWriter trait
@@ -115,13 +150,16 @@ src/
 ├── syntax/                # Template syntax parser (Phase 3 ✅)
 │   ├── ast.rs             # AST node definitions
 │   ├── span.rs            # Source location tracking
-│   ├── parser.rs          # winnow 1.0.4 parser
-│   └── snapshots/         # insta snapshot tests
-├── engine/                # Template evaluation (Phase 4 in progress)
+│   ├── parser.rs          # winnow 1.0.4 parser (LocatingSlice for correct spans)
+│   └── snapshots/         # insta snapshot tests (12 snapshots)
+├── engine/                # Template evaluation (Phases 4-5 ✅)
 │   ├── path.rs            # Path resolution through JSON
 │   ├── truthiness.rs      # Boolean coercion for conditionals
-│   └── conversion.rs      # Value-to-string formatting
-└── render/                # XML mutation (Phase 5 ⬜)
+│   ├── conversion.rs      # Value-to-string formatting
+│   ├── evaluator.rs       # AST → RenderPlan evaluation
+│   └── plan.rs            # RenderPlan, TextReplacement types
+└── render/                # XML mutation (Phase 5 ✅)
+    └── mod.rs             # Phase 6+ block/paragraph rendering (stub)
 ```
 
 ## Development

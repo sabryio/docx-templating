@@ -70,7 +70,6 @@ impl Context {
     }
 
     /// Get the root value (internal use).
-    #[allow(dead_code)]
     pub(crate) fn root(&self) -> &Value {
         &self.root
     }

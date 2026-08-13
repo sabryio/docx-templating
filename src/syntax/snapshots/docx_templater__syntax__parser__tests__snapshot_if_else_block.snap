@@ -20,8 +20,8 @@ expression: nodes
                         text: "Yes",
                         span: Span {
                             part: "<input>",
-                            start: 26,
-                            end: 23,
+                            start: 15,
+                            end: 18,
                         },
                     },
                 ),
@@ -33,8 +33,8 @@ expression: nodes
                             text: "No",
                             span: Span {
                                 part: "<input>",
-                                start: 13,
-                                end: 11,
+                                start: 28,
+                                end: 30,
                             },
                         },
                     ),
@@ -42,7 +42,7 @@ expression: nodes
             ),
             span: Span {
                 part: "<input>",
-                start: 41,
+                start: 0,
                 end: 0,
             },
         },

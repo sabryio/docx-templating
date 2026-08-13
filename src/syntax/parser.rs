@@ -6,6 +6,7 @@
 use winnow::{
     ascii::{alpha1, digit1, space0, space1},
     combinator::{alt, delimited, preceded, repeat, separated, terminated},
+    stream::{LocatingSlice, Location},
     token::{take_till, take_until, take_while},
     Parser,
 };
@@ -14,10 +15,13 @@ use super::{ast::*, span::Span, SyntaxError};
 
 /// Parse a complete template into a vector of nodes.
 pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
-    match template_parser.parse(input) {
+    let original_len = input.len();
+    let mut located_input = LocatingSlice::new(input);
+
+    match template_parser.parse_next(&mut located_input) {
         Ok(nodes) => Ok(nodes),
         Err(e) => {
-            let span = Span::new("<input>", 0, input.len());
+            let span = Span::new("<input>", 0, original_len);
             Err(SyntaxError::ParseError {
                 span,
                 message: format!("{}", e),
@@ -28,12 +32,12 @@ pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
 }
 
 /// Top-level parser that parses a sequence of nodes until end of input.
-fn template_parser(input: &mut &str) -> winnow::Result<Vec<Node>> {
+fn template_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Vec<Node>> {
     repeat(0.., node_parser).parse_next(input)
 }
 
 /// Parse a single node (text, variable, block, or comment).
-fn node_parser(input: &mut &str) -> winnow::Result<Node> {
+fn node_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
     alt((
         comment_parser,
         variable_parser,
@@ -45,12 +49,12 @@ fn node_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Parse a comment: `{# ... #}`.
-fn comment_parser(input: &mut &str) -> winnow::Result<Node> {
-    let start_pos = input.len();
+fn comment_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
+    let start_pos = input.current_token_start();
 
     let text = delimited("{#", take_until(0.., "#}"), "#}").parse_next(input)?;
 
-    let end_pos = input.len();
+    let end_pos = input.current_token_start();
 
     Ok(Node::Comment(CommentNode {
         text: text.to_string(),
@@ -59,13 +63,13 @@ fn comment_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Parse a variable placeholder: `{{expression}}`.
-fn variable_parser(input: &mut &str) -> winnow::Result<Node> {
-    let start_pos = input.len();
+fn variable_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
+    let start_pos = input.current_token_start();
 
     let expr =
         delimited("{{", delimited(space0, expression_parser, space0), "}}").parse_next(input)?;
 
-    let end_pos = input.len();
+    let end_pos = input.current_token_start();
 
     Ok(Node::Variable(VariableNode {
         expression: expr,
@@ -74,24 +78,24 @@ fn variable_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Parse an expression (path or `not path`).
-fn expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+fn expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
     alt((not_expression_parser, path_expression_parser)).parse_next(input)
 }
 
 /// Parse `not expression`.
-fn not_expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+fn not_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
     preceded(("not", space1), expression_parser)
         .map(|expr| Expression::Not(Box::new(expr)))
         .parse_next(input)
 }
 
 /// Parse a path expression.
-fn path_expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+fn path_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
     path_parser.map(Expression::Path).parse_next(input)
 }
 
 /// Parse a path: `.`, `name`, `user.name`, `items.0`.
-fn path_parser(input: &mut &str) -> winnow::Result<Path> {
+fn path_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Path> {
     // Handle current item: `.`
     if input.starts_with('.')
         && (input.len() == 1 || !input.chars().nth(1).unwrap().is_alphanumeric())
@@ -105,7 +109,7 @@ fn path_parser(input: &mut &str) -> winnow::Result<Path> {
 }
 
 /// Parse a single path segment: field name or numeric index.
-fn path_segment_parser(input: &mut &str) -> winnow::Result<PathSegment> {
+fn path_segment_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<PathSegment> {
     alt((
         digit1.map(|s: &str| PathSegment::Index(s.parse().unwrap())),
         identifier_parser.map(PathSegment::Field),
@@ -114,7 +118,7 @@ fn path_segment_parser(input: &mut &str) -> winnow::Result<PathSegment> {
 }
 
 /// Parse an identifier: alphanumeric + underscore.
-fn identifier_parser(input: &mut &str) -> winnow::Result<String> {
+fn identifier_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
     (
         alt((alpha1, "_")),
         take_while(0.., |c: char| c.is_alphanumeric() || c == '_'),
@@ -125,8 +129,8 @@ fn identifier_parser(input: &mut &str) -> winnow::Result<String> {
 }
 
 /// Parse an if block: `{% if expr %}...{% endif %}`.
-fn block_if_parser(input: &mut &str) -> winnow::Result<Node> {
-    let start_pos = input.len();
+fn block_if_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
+    let start_pos = input.current_token_start();
 
     // Parse opening tag: {% if expr %}
     let condition = delimited(
@@ -192,8 +196,8 @@ fn block_if_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Parse a for loop: `{% for item in items %}...{% endfor %}`.
-fn block_for_parser(input: &mut &str) -> winnow::Result<Node> {
-    let start_pos = input.len();
+fn block_for_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
+    let start_pos = input.current_token_start();
 
     // Parse opening tag: {% for item in items %}
     let (item_name, iterable) = delimited(
@@ -239,12 +243,12 @@ fn block_for_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Parse plain text (everything until next template syntax).
-fn text_parser(input: &mut &str) -> winnow::Result<Node> {
-    let start_pos = input.len();
+fn text_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
+    let start_pos = input.current_token_start();
 
     let text = take_till(1.., |c| c == '{').parse_next(input)?;
 
-    let end_pos = input.len();
+    let end_pos = input.current_token_start();
 
     Ok(Node::Text(TextNode {
         text: text.to_string(),
@@ -253,21 +257,21 @@ fn text_parser(input: &mut &str) -> winnow::Result<Node> {
 }
 
 /// Helper: try to parse `{% else %}` tag.
-fn try_else_tag(input: &mut &str) -> winnow::Result<()> {
+fn try_else_tag(input: &mut LocatingSlice<&str>) -> winnow::Result<()> {
     delimited("{%", (space0, "else", space0), "%}")
         .void()
         .parse_next(input)
 }
 
 /// Helper: try to parse `{% endif %}` tag.
-fn try_endif_tag(input: &mut &str) -> winnow::Result<()> {
+fn try_endif_tag(input: &mut LocatingSlice<&str>) -> winnow::Result<()> {
     delimited("{%", (space0, "endif", space0), "%}")
         .void()
         .parse_next(input)
 }
 
 /// Helper: try to parse `{% endfor %}` tag.
-fn try_endfor_tag(input: &mut &str) -> winnow::Result<()> {
+fn try_endfor_tag(input: &mut LocatingSlice<&str>) -> winnow::Result<()> {
     delimited("{%", (space0, "endfor", space0), "%}")
         .void()
         .parse_next(input)

@@ -21,7 +21,7 @@
 //!
 //! ## Example
 //!
-//! ```rust,ignore
+//! ```rust,no_run
 //! use docx_templater::Template;
 //! use serde_json::json;
 //!
@@ -35,15 +35,15 @@
 //!     .render(data)?;
 //!
 //! output.write_to_file("output.docx")?;
+//! # Ok::<(), docx_templater::Error>(())
 //! ```
-//!
-//! *Note: This example will work once Phase 5 is complete.*
 //!
 //! ## Status
 //!
-//! **Current version: 0.0.1 (Phase 0 - Engineering Baseline)**
+//! **Current version: 0.0.1 (Phase 5 - Inline Variable Replacement MVP)**
 //!
-//! This library is under active development.
+//! This library is under active development. The MVP supports inline variable
+//! replacement. Conditionals and loops are coming in later phases.
 //!
 
 #![forbid(unsafe_code)]
@@ -68,7 +68,6 @@ pub mod xml;
 // Public re-exports
 pub use context::Context;
 pub use error::{Error, Result};
-// Additional re-exports will be added as types are implemented:
-// pub use options::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
-// pub use rendered::RenderedDocument;
-// pub use template::Template;
+pub use options::{MissingValuePolicy, TemplateOptions};
+pub use rendered::RenderedDocument;
+pub use template::Template;
