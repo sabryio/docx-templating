@@ -1,0 +1,516 @@
+//! winnow-based parser for template syntax.
+//!
+//! This module implements a single-pass parser using winnow combinators.
+//! The parser converts template strings into AST nodes.
+
+use winnow::{
+    ascii::{alpha1, digit1, space0, space1},
+    combinator::{alt, delimited, preceded, repeat, separated, terminated},
+    token::{take_till, take_until, take_while},
+    Parser,
+};
+
+use super::{ast::*, span::Span, SyntaxError};
+
+/// Parse a complete template into a vector of nodes.
+pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
+    match template_parser.parse(input) {
+        Ok(nodes) => Ok(nodes),
+        Err(e) => {
+            let span = Span::new("<input>", 0, input.len());
+            Err(SyntaxError::ParseError {
+                span,
+                message: format!("{}", e),
+            }
+            .into())
+        }
+    }
+}
+
+/// Top-level parser that parses a sequence of nodes until end of input.
+fn template_parser(input: &mut &str) -> winnow::Result<Vec<Node>> {
+    repeat(0.., node_parser).parse_next(input)
+}
+
+/// Parse a single node (text, variable, block, or comment).
+fn node_parser(input: &mut &str) -> winnow::Result<Node> {
+    alt((
+        comment_parser,
+        variable_parser,
+        block_if_parser,
+        block_for_parser,
+        text_parser,
+    ))
+    .parse_next(input)
+}
+
+/// Parse a comment: `{# ... #}`.
+fn comment_parser(input: &mut &str) -> winnow::Result<Node> {
+    let start_pos = input.len();
+
+    let text = delimited("{#", take_until(0.., "#}"), "#}").parse_next(input)?;
+
+    let end_pos = input.len();
+
+    Ok(Node::Comment(CommentNode {
+        text: text.to_string(),
+        span: Span::new("<input>", start_pos, end_pos),
+    }))
+}
+
+/// Parse a variable placeholder: `{{expression}}`.
+fn variable_parser(input: &mut &str) -> winnow::Result<Node> {
+    let start_pos = input.len();
+
+    let expr =
+        delimited("{{", delimited(space0, expression_parser, space0), "}}").parse_next(input)?;
+
+    let end_pos = input.len();
+
+    Ok(Node::Variable(VariableNode {
+        expression: expr,
+        span: Span::new("<input>", start_pos, end_pos),
+    }))
+}
+
+/// Parse an expression (path or `not path`).
+fn expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+    alt((not_expression_parser, path_expression_parser)).parse_next(input)
+}
+
+/// Parse `not expression`.
+fn not_expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+    preceded(("not", space1), expression_parser)
+        .map(|expr| Expression::Not(Box::new(expr)))
+        .parse_next(input)
+}
+
+/// Parse a path expression.
+fn path_expression_parser(input: &mut &str) -> winnow::Result<Expression> {
+    path_parser.map(Expression::Path).parse_next(input)
+}
+
+/// Parse a path: `.`, `name`, `user.name`, `items.0`.
+fn path_parser(input: &mut &str) -> winnow::Result<Path> {
+    // Handle current item: `.`
+    if input.starts_with('.')
+        && (input.len() == 1 || !input.chars().nth(1).unwrap().is_alphanumeric())
+    {
+        ".".parse_next(input)?;
+        return Ok(Path::current());
+    }
+
+    let segments = separated(1.., path_segment_parser, ".").parse_next(input)?;
+    Ok(Path::new(segments))
+}
+
+/// Parse a single path segment: field name or numeric index.
+fn path_segment_parser(input: &mut &str) -> winnow::Result<PathSegment> {
+    alt((
+        digit1.map(|s: &str| PathSegment::Index(s.parse().unwrap())),
+        identifier_parser.map(PathSegment::Field),
+    ))
+    .parse_next(input)
+}
+
+/// Parse an identifier: alphanumeric + underscore.
+fn identifier_parser(input: &mut &str) -> winnow::Result<String> {
+    (
+        alt((alpha1, "_")),
+        take_while(0.., |c: char| c.is_alphanumeric() || c == '_'),
+    )
+        .take()
+        .map(|s: &str| s.to_string())
+        .parse_next(input)
+}
+
+/// Parse an if block: `{% if expr %}...{% endif %}`.
+fn block_if_parser(input: &mut &str) -> winnow::Result<Node> {
+    let start_pos = input.len();
+
+    // Parse opening tag: {% if expr %}
+    let condition = delimited(
+        "{%",
+        preceded(
+            (space0, "if", space1),
+            terminated(expression_parser, space0),
+        ),
+        "%}",
+    )
+    .parse_next(input)?;
+
+    // Parse body until {% else %} or {% endif %}
+    let mut then_branch = Vec::new();
+    let mut else_branch = None;
+
+    loop {
+        let checkpoint = *input;
+
+        // Try {% else %}
+        if try_else_tag(input).is_ok() {
+            // Parse else branch
+            let mut else_nodes = Vec::new();
+            loop {
+                let checkpoint2 = *input;
+
+                if try_endif_tag(input).is_ok() {
+                    break;
+                }
+
+                *input = checkpoint2;
+
+                let node = node_parser.parse_next(input)?;
+                else_nodes.push(node);
+            }
+
+            else_branch = Some(else_nodes);
+            break;
+        }
+
+        *input = checkpoint;
+
+        // Try {% endif %}
+        if try_endif_tag(input).is_ok() {
+            break;
+        }
+
+        *input = checkpoint;
+
+        // Parse node in then branch
+        let node = node_parser.parse_next(input)?;
+        then_branch.push(node);
+    }
+
+    let end_pos = input.len();
+
+    Ok(Node::If(IfNode {
+        condition,
+        then_branch,
+        else_branch,
+        span: Span::new("<input>", start_pos, end_pos),
+    }))
+}
+
+/// Parse a for loop: `{% for item in items %}...{% endfor %}`.
+fn block_for_parser(input: &mut &str) -> winnow::Result<Node> {
+    let start_pos = input.len();
+
+    // Parse opening tag: {% for item in items %}
+    let (item_name, iterable) = delimited(
+        "{%",
+        preceded(
+            (space0, "for", space1),
+            terminated(
+                (
+                    terminated(identifier_parser, (space1, "in", space1)),
+                    expression_parser,
+                ),
+                space0,
+            ),
+        ),
+        "%}",
+    )
+    .parse_next(input)?;
+
+    // Parse body until {% endfor %}
+    let mut body = Vec::new();
+
+    loop {
+        let checkpoint = *input;
+
+        if try_endfor_tag(input).is_ok() {
+            break;
+        }
+
+        *input = checkpoint;
+
+        let node = node_parser.parse_next(input)?;
+        body.push(node);
+    }
+
+    let end_pos = input.len();
+
+    Ok(Node::For(ForNode {
+        item_name,
+        iterable,
+        body,
+        span: Span::new("<input>", start_pos, end_pos),
+    }))
+}
+
+/// Parse plain text (everything until next template syntax).
+fn text_parser(input: &mut &str) -> winnow::Result<Node> {
+    let start_pos = input.len();
+
+    let text = take_till(1.., |c| c == '{').parse_next(input)?;
+
+    let end_pos = input.len();
+
+    Ok(Node::Text(TextNode {
+        text: text.to_string(),
+        span: Span::new("<input>", start_pos, end_pos),
+    }))
+}
+
+/// Helper: try to parse `{% else %}` tag.
+fn try_else_tag(input: &mut &str) -> winnow::Result<()> {
+    delimited("{%", (space0, "else", space0), "%}")
+        .void()
+        .parse_next(input)
+}
+
+/// Helper: try to parse `{% endif %}` tag.
+fn try_endif_tag(input: &mut &str) -> winnow::Result<()> {
+    delimited("{%", (space0, "endif", space0), "%}")
+        .void()
+        .parse_next(input)
+}
+
+/// Helper: try to parse `{% endfor %}` tag.
+fn try_endfor_tag(input: &mut &str) -> winnow::Result<()> {
+    delimited("{%", (space0, "endfor", space0), "%}")
+        .void()
+        .parse_next(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_plain_text() {
+        let nodes = parse("Hello World").unwrap();
+        assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::Text(t) => assert_eq!(t.text, "Hello World"),
+            _ => panic!("Expected Text node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_variable() {
+        let nodes = parse("{{name}}").unwrap();
+        assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::Variable(v) => match &v.expression {
+                Expression::Path(p) => {
+                    assert_eq!(p.segments.len(), 1);
+                    assert_eq!(p.segments[0], PathSegment::Field("name".to_string()));
+                }
+                _ => panic!("Expected Path expression"),
+            },
+            _ => panic!("Expected Variable node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_nested_path() {
+        let nodes = parse("{{user.name}}").unwrap();
+        match &nodes[0] {
+            Node::Variable(v) => match &v.expression {
+                Expression::Path(p) => {
+                    assert_eq!(p.segments.len(), 2);
+                    assert_eq!(p.segments[0], PathSegment::Field("user".to_string()));
+                    assert_eq!(p.segments[1], PathSegment::Field("name".to_string()));
+                }
+                _ => panic!("Expected Path expression"),
+            },
+            _ => panic!("Expected Variable node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_array_index() {
+        let nodes = parse("{{items.0}}").unwrap();
+        match &nodes[0] {
+            Node::Variable(v) => match &v.expression {
+                Expression::Path(p) => {
+                    assert_eq!(p.segments.len(), 2);
+                    assert_eq!(p.segments[0], PathSegment::Field("items".to_string()));
+                    assert_eq!(p.segments[1], PathSegment::Index(0));
+                }
+                _ => panic!("Expected Path expression"),
+            },
+            _ => panic!("Expected Variable node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_not_expression() {
+        let nodes = parse("{{not active}}").unwrap();
+        match &nodes[0] {
+            Node::Variable(v) => match &v.expression {
+                Expression::Not(inner) => match &**inner {
+                    Expression::Path(p) => {
+                        assert_eq!(p.segments[0], PathSegment::Field("active".to_string()));
+                    }
+                    _ => panic!("Expected Path inside Not"),
+                },
+                _ => panic!("Expected Not expression"),
+            },
+            _ => panic!("Expected Variable node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_if_block() {
+        let nodes = parse("{% if active %}Yes{% endif %}").unwrap();
+        assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert_eq!(if_node.then_branch.len(), 1);
+                assert!(if_node.else_branch.is_none());
+            }
+            _ => panic!("Expected If node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_if_else_block() {
+        let nodes = parse("{% if active %}Yes{% else %}No{% endif %}").unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert_eq!(if_node.then_branch.len(), 1);
+                assert!(if_node.else_branch.is_some());
+                assert_eq!(if_node.else_branch.as_ref().unwrap().len(), 1);
+            }
+            _ => panic!("Expected If node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_for_loop() {
+        let nodes = parse("{% for item in items %}{{item}}{% endfor %}").unwrap();
+        assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::For(for_node) => {
+                assert_eq!(for_node.item_name, "item");
+                assert_eq!(for_node.body.len(), 1);
+            }
+            _ => panic!("Expected For node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_comment() {
+        let nodes = parse("{# this is a comment #}").unwrap();
+        assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::Comment(c) => assert_eq!(c.text.trim(), "this is a comment"),
+            _ => panic!("Expected Comment node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_mixed_content() {
+        let nodes = parse("Hello {{name}}!").unwrap();
+        assert_eq!(nodes.len(), 3);
+        match (&nodes[0], &nodes[1], &nodes[2]) {
+            (Node::Text(t1), Node::Variable(_), Node::Text(t2)) => {
+                assert_eq!(t1.text, "Hello ");
+                assert_eq!(t2.text, "!");
+            }
+            _ => panic!("Expected Text, Variable, Text"),
+        }
+    }
+
+    #[test]
+    fn test_parse_current_item() {
+        let nodes = parse("{{.}}").unwrap();
+        match &nodes[0] {
+            Node::Variable(v) => match &v.expression {
+                Expression::Path(p) => {
+                    assert_eq!(p.segments.len(), 1);
+                    assert_eq!(p.segments[0], PathSegment::Current);
+                }
+                _ => panic!("Expected Path expression"),
+            },
+            _ => panic!("Expected Variable node"),
+        }
+    }
+
+    // Snapshot tests for AST verification
+    #[test]
+    fn snapshot_plain_text() {
+        let nodes = parse("Hello World").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_single_variable() {
+        let nodes = parse("{{name}}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_nested_path() {
+        let nodes = parse("{{user.name}}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_array_access() {
+        let nodes = parse("{{items.0.name}}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_not_expression() {
+        let nodes = parse("{{not active}}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_if_block() {
+        let nodes = parse("{% if active %}Content{% endif %}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_if_else_block() {
+        let nodes = parse("{% if active %}Yes{% else %}No{% endif %}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_for_loop() {
+        let nodes = parse("{% for item in items %}{{item}}{% endfor %}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_nested_blocks() {
+        let nodes = parse(
+            "{% for user in users %}{% if user.active %}{{user.name}}{% endif %}{% endfor %}",
+        )
+        .unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_complex_template() {
+        let template = r#"Hello {{name}}!
+{% if premium %}
+Premium features:
+{% for feature in features %}
+  - {{feature.name}}: {{feature.description}}
+{% endfor %}
+{% else %}
+Upgrade to premium!
+{% endif %}"#;
+        let nodes = parse(template).unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_comment() {
+        let nodes = parse("{# This is a comment #}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_current_item_in_loop() {
+        let nodes = parse("{% for item in items %}{{.}}{% endfor %}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+}

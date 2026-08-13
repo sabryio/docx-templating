@@ -1,0 +1,16 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    Text(
+        TextNode {
+            text: "Hello World",
+            span: Span {
+                part: "<input>",
+                start: 11,
+                end: 0,
+            },
+        },
+    ),
+]

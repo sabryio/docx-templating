@@ -1,0 +1,191 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    Text(
+        TextNode {
+            text: "Hello ",
+            span: Span {
+                part: "<input>",
+                start: 182,
+                end: 176,
+            },
+        },
+    ),
+    Variable(
+        VariableNode {
+            expression: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "name",
+                        ),
+                    ],
+                },
+            ),
+            span: Span {
+                part: "<input>",
+                start: 176,
+                end: 168,
+            },
+        },
+    ),
+    Text(
+        TextNode {
+            text: "!\n",
+            span: Span {
+                part: "<input>",
+                start: 168,
+                end: 166,
+            },
+        },
+    ),
+    If(
+        IfNode {
+            condition: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "premium",
+                        ),
+                    ],
+                },
+            ),
+            then_branch: [
+                Text(
+                    TextNode {
+                        text: "\nPremium features:\n",
+                        span: Span {
+                            part: "<input>",
+                            start: 150,
+                            end: 131,
+                        },
+                    },
+                ),
+                For(
+                    ForNode {
+                        item_name: "feature",
+                        iterable: Path(
+                            Path {
+                                segments: [
+                                    Field(
+                                        "features",
+                                    ),
+                                ],
+                            },
+                        ),
+                        body: [
+                            Text(
+                                TextNode {
+                                    text: "\n  - ",
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 102,
+                                        end: 97,
+                                    },
+                                },
+                            ),
+                            Variable(
+                                VariableNode {
+                                    expression: Path(
+                                        Path {
+                                            segments: [
+                                                Field(
+                                                    "feature",
+                                                ),
+                                                Field(
+                                                    "name",
+                                                ),
+                                            ],
+                                        },
+                                    ),
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 97,
+                                        end: 81,
+                                    },
+                                },
+                            ),
+                            Text(
+                                TextNode {
+                                    text: ": ",
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 81,
+                                        end: 79,
+                                    },
+                                },
+                            ),
+                            Variable(
+                                VariableNode {
+                                    expression: Path(
+                                        Path {
+                                            segments: [
+                                                Field(
+                                                    "feature",
+                                                ),
+                                                Field(
+                                                    "description",
+                                                ),
+                                            ],
+                                        },
+                                    ),
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 79,
+                                        end: 56,
+                                    },
+                                },
+                            ),
+                            Text(
+                                TextNode {
+                                    text: "\n",
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 56,
+                                        end: 55,
+                                    },
+                                },
+                            ),
+                        ],
+                        span: Span {
+                            part: "<input>",
+                            start: 131,
+                            end: 43,
+                        },
+                    },
+                ),
+                Text(
+                    TextNode {
+                        text: "\n",
+                        span: Span {
+                            part: "<input>",
+                            start: 43,
+                            end: 42,
+                        },
+                    },
+                ),
+            ],
+            else_branch: Some(
+                [
+                    Text(
+                        TextNode {
+                            text: "\nUpgrade to premium!\n",
+                            span: Span {
+                                part: "<input>",
+                                start: 32,
+                                end: 11,
+                            },
+                        },
+                    ),
+                ],
+            ),
+            span: Span {
+                part: "<input>",
+                start: 166,
+                end: 0,
+            },
+        },
+    ),
+]

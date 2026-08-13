@@ -1,0 +1,45 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    For(
+        ForNode {
+            item_name: "item",
+            iterable: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "items",
+                        ),
+                    ],
+                },
+            ),
+            body: [
+                Variable(
+                    VariableNode {
+                        expression: Path(
+                            Path {
+                                segments: [
+                                    Field(
+                                        "item",
+                                    ),
+                                ],
+                            },
+                        ),
+                        span: Span {
+                            part: "<input>",
+                            start: 20,
+                            end: 12,
+                        },
+                    },
+                ),
+            ],
+            span: Span {
+                part: "<input>",
+                start: 43,
+                end: 0,
+            },
+        },
+    ),
+]

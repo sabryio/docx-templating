@@ -31,6 +31,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ Paragraph-scoped node IDs reset at each `<w:p>` boundary
 - **Tests:** 35 new unit tests across 5 modules; total 97 lib + 8 integration + 7 doc = 112 passing
 
+### Phase 3 - Template Syntax Parser (Complete)
+
+- ✅ AST types: `Node` (Text, Variable, If, For, Comment), `Expression` (Path, Not), `Path`, `PathSegment`
+- ✅ `Span` type for source location tracking with Display implementation
+- ✅ Single-pass winnow 1.0.4 parser (no separate lexer)
+- ✅ Variable parsing: `{{name}}`, `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item)
+- ✅ Path expressions with field and index segments
+- ✅ `not` expression support: `{{not active}}`
+- ✅ Conditional blocks: `{% if condition %}...{% endif %}` with optional `{% else %}`
+- ✅ Loop blocks: `{% for item in items %}...{% endfor %}`
+- ✅ Comment nodes: `{# comment text #}`
+- ✅ Nested block support (loops inside conditionals, etc.)
+- ✅ Syntax error reporting with spans
+- ✅ Snapshot testing with `insta` for AST verification (12 snapshots)
+- ✅ Parser completely DOCX-independent (plain string input/output)
+- **Tests:** 23 parser tests (11 unit + 12 snapshot); total 129 lib + 8 integration + 9 doc = 146 passing
+
 ### Phase 1 - Package Foundation (Complete)
 
 - ✅ `PackageSource` trait — abstract read access

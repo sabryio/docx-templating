@@ -1,0 +1,37 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    If(
+        IfNode {
+            condition: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "active",
+                        ),
+                    ],
+                },
+            ),
+            then_branch: [
+                Text(
+                    TextNode {
+                        text: "Content",
+                        span: Span {
+                            part: "<input>",
+                            start: 18,
+                            end: 11,
+                        },
+                    },
+                ),
+            ],
+            else_branch: None,
+            span: Span {
+                part: "<input>",
+                start: 33,
+                end: 0,
+            },
+        },
+    ),
+]

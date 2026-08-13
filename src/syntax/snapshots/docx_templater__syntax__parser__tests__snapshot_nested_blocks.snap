@@ -1,0 +1,72 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    For(
+        ForNode {
+            item_name: "user",
+            iterable: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "users",
+                        ),
+                    ],
+                },
+            ),
+            body: [
+                If(
+                    IfNode {
+                        condition: Path(
+                            Path {
+                                segments: [
+                                    Field(
+                                        "user",
+                                    ),
+                                    Field(
+                                        "active",
+                                    ),
+                                ],
+                            },
+                        ),
+                        then_branch: [
+                            Variable(
+                                VariableNode {
+                                    expression: Path(
+                                        Path {
+                                            segments: [
+                                                Field(
+                                                    "user",
+                                                ),
+                                                Field(
+                                                    "name",
+                                                ),
+                                            ],
+                                        },
+                                    ),
+                                    span: Span {
+                                        part: "<input>",
+                                        start: 36,
+                                        end: 23,
+                                    },
+                                },
+                            ),
+                        ],
+                        else_branch: None,
+                        span: Span {
+                            part: "<input>",
+                            start: 56,
+                            end: 12,
+                        },
+                    },
+                ),
+            ],
+            span: Span {
+                part: "<input>",
+                start: 79,
+                end: 0,
+            },
+        },
+    ),
+]

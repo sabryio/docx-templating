@@ -1,0 +1,186 @@
+//! Abstract Syntax Tree node definitions for template syntax.
+//!
+//! This module defines the AST produced by parsing template strings.
+//! All nodes are independent of DOCX/XML concerns.
+
+use super::span::Span;
+
+/// A node in the template AST.
+///
+/// Templates are parsed into a sequence of these nodes.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Node {
+    /// Plain text (no template syntax).
+    Text(TextNode),
+
+    /// Variable placeholder: `{{expression}}`.
+    Variable(VariableNode),
+
+    /// Conditional block: `{% if expression %}...{% endif %}`.
+    If(IfNode),
+
+    /// Loop block: `{% for item in iterable %}...{% endfor %}`.
+    For(ForNode),
+
+    /// Comment: `{# comment text #}` (not rendered).
+    Comment(CommentNode),
+}
+
+/// Plain text node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextNode {
+    /// The literal text content.
+    pub text: String,
+
+    /// Source location.
+    pub span: Span,
+}
+
+/// Variable placeholder node: `{{expression}}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableNode {
+    /// The expression to evaluate.
+    pub expression: Expression,
+
+    /// Source location.
+    pub span: Span,
+}
+
+/// Conditional block node: `{% if expression %}...{% endif %}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IfNode {
+    /// The condition expression.
+    pub condition: Expression,
+
+    /// Nodes to render if condition is truthy.
+    pub then_branch: Vec<Node>,
+
+    /// Optional else branch nodes.
+    pub else_branch: Option<Vec<Node>>,
+
+    /// Source location of the entire if block.
+    pub span: Span,
+}
+
+/// Loop block node: `{% for item in iterable %}...{% endfor %}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForNode {
+    /// The loop variable name.
+    pub item_name: String,
+
+    /// The expression to iterate over.
+    pub iterable: Expression,
+
+    /// Nodes to render for each iteration.
+    pub body: Vec<Node>,
+
+    /// Source location of the entire for block.
+    pub span: Span,
+}
+
+/// Comment node: `{# comment #}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommentNode {
+    /// The comment text (not rendered).
+    pub text: String,
+
+    /// Source location.
+    pub span: Span,
+}
+
+/// An expression that can be evaluated against a context.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Expression {
+    /// A path expression: `name`, `user.name`, `items.0`.
+    Path(Path),
+
+    /// Logical negation: `not expression`.
+    Not(Box<Expression>),
+}
+
+/// A path expression for accessing data in the context.
+///
+/// Examples:
+/// - `name` → `[Field("name")]`
+/// - `user.name` → `[Field("user"), Field("name")]`
+/// - `items.0` → `[Field("items"), Index(0)]`
+/// - `.` → `[Current]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Path {
+    /// The segments that make up this path.
+    pub segments: Vec<PathSegment>,
+}
+
+impl Path {
+    /// Creates a new path from segments.
+    pub fn new(segments: Vec<PathSegment>) -> Self {
+        Self { segments }
+    }
+
+    /// Creates a path for the current item (`.`).
+    pub fn current() -> Self {
+        Self {
+            segments: vec![PathSegment::Current],
+        }
+    }
+
+    /// Creates a simple field path.
+    pub fn field(name: impl Into<String>) -> Self {
+        Self {
+            segments: vec![PathSegment::Field(name.into())],
+        }
+    }
+}
+
+/// A single segment in a path expression.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PathSegment {
+    /// A field access: `.name`.
+    Field(String),
+
+    /// An array index: `.0`.
+    Index(usize),
+
+    /// The current item: `.` (in loops).
+    Current,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_path_current() {
+        let path = Path::current();
+        assert_eq!(path.segments, vec![PathSegment::Current]);
+    }
+
+    #[test]
+    fn test_path_field() {
+        let path = Path::field("name");
+        assert_eq!(path.segments, vec![PathSegment::Field("name".to_string())]);
+    }
+
+    #[test]
+    fn test_path_new() {
+        let path = Path::new(vec![
+            PathSegment::Field("user".to_string()),
+            PathSegment::Field("name".to_string()),
+        ]);
+        assert_eq!(path.segments.len(), 2);
+    }
+
+    #[test]
+    fn test_expression_not() {
+        let expr = Expression::Not(Box::new(Expression::Path(Path::field("active"))));
+        match expr {
+            Expression::Not(inner) => match *inner {
+                Expression::Path(_) => {}
+                _ => panic!("Expected Path inside Not"),
+            },
+            _ => panic!("Expected Not expression"),
+        }
+    }
+}

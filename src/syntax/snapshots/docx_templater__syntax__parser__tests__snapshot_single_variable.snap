@@ -1,0 +1,24 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    Variable(
+        VariableNode {
+            expression: Path(
+                Path {
+                    segments: [
+                        Field(
+                            "name",
+                        ),
+                    ],
+                },
+            ),
+            span: Span {
+                part: "<input>",
+                start: 8,
+                end: 0,
+            },
+        },
+    ),
+]

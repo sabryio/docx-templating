@@ -1,0 +1,26 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    Variable(
+        VariableNode {
+            expression: Not(
+                Path(
+                    Path {
+                        segments: [
+                            Field(
+                                "active",
+                            ),
+                        ],
+                    },
+                ),
+            ),
+            span: Span {
+                part: "<input>",
+                start: 14,
+                end: 0,
+            },
+        },
+    ),
+]
