@@ -1,6 +1,6 @@
 //! Error types for the docx-templater library.
 //!
-//! This module defines the top-level [`Error`] enum and domain-specific error types.
+//! This module defines the top-level [`enum@Error`] enum and domain-specific error types.
 
 use thiserror::Error;
 
@@ -19,23 +19,23 @@ pub enum Error {
     Io(#[from] std::io::Error),
 
     /// DOCX package validation or ZIP handling error.
-    #[error("invalid DOCX package")]
+    #[error("invalid DOCX package: {0}")]
     Package(#[from] crate::package::PackageError),
 
     /// XML processing error.
-    #[error("XML processing error")]
+    #[error("XML processing error: {0}")]
     Xml(#[from] crate::xml::XmlError),
 
     /// Template syntax error.
-    #[error("template syntax error")]
+    #[error("template syntax error: {0}")]
     Syntax(#[from] crate::syntax::SyntaxError),
 
     /// Template rendering error.
-    #[error("template rendering error")]
+    #[error("template rendering error: {0}")]
     Render(#[from] crate::engine::RenderError),
 
     /// Context data error.
-    #[error("invalid template context")]
+    #[error("invalid template context: {0}")]
     Context(#[from] crate::context::ContextError),
 }
 
