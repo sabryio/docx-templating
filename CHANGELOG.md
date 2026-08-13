@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test infrastructure with fixture system
 - Documentation: README, SPECIFICATION, CHANGELOG
 
+### Phase 2 - XML Text Normalization (Complete)
+
+- ✅ `names.rs` — `W_NAMESPACE` constant and `is_w_element()` namespace-aware helper
+- ✅ `escape.rs` — `escape_text()` and `escape_attribute()` wrappers over `quick_xml::escape`
+- ✅ `text_plane.rs` — `TextPlane`, `TextFragment`, `XmlNodeId` types with `extract_text_plane()`
+- ✅ `rewriter.rs` — `apply_replacements()` two-pass event-replay rewriter
+- ✅ `normalize.rs` — whitespace normalization stub (Phase 6+ implementation target)
+- ✅ Split placeholder reconstruction: `{{user.` + `name}}` across multiple `<w:t>` nodes
+- ✅ Entity reference decoding: `Event::GeneralRef` handling for `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`
+- ✅ XML escaping enforced on all user-supplied replacement text
+- ✅ `xml:space="preserve"` set automatically when replacement has leading/trailing whitespace
+- ✅ Malformed XML detection via unclosed `<w:t>` at EOF
+- ✅ Paragraph-scoped node IDs reset at each `<w:p>` boundary
+- **Tests:** 35 new unit tests across 5 modules; total 97 lib + 8 integration + 7 doc = 112 passing
+
 ### Phase 1 - Package Foundation (Complete)
 
 - ✅ `PackageSource` trait — abstract read access
