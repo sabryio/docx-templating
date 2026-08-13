@@ -48,6 +48,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ Parser completely DOCX-independent (plain string input/output)
 - **Tests:** 23 parser tests (11 unit + 12 snapshot); total 129 lib + 8 integration + 9 doc = 146 passing
 
+### Phase 4 - Context and Data Lookup (Complete)
+
+- ✅ `Context` struct wrapping `serde_json::Value` with public API
+- ✅ `from_json()` and `from_serialize()` constructors for flexible context creation
+- ✅ Path resolution: `resolve()` method traversing `Path` through JSON structure
+- ✅ Field access: `user.name` → `context["user"]["name"]`
+- ✅ Array indexing: `items.0` → `context["items"][0]`
+- ✅ Nested path support: `order.items.2.price`
+- ✅ Type mismatch errors: field access on non-object, index on non-array
+- ✅ Truthiness evaluation: `is_truthy()` function implementing BR-020/BR-021
+- ✅ Falsy values: `null`, `false`, `0`, `""`, `[]`, `{}`
+- ✅ Value-to-string conversion: `value_to_string()` for document insertion
+- ✅ String/number/boolean formatting, null/array/object rejection
+- ✅ Current item (`.`) deferred to Phase 5 (requires loop scope context)
+- **Tests:** 33 new tests (8 path + 12 truthiness + 7 conversion + 6 context integration); total 162 lib + 8 integration + 11 doc = 181 passing
+
 ### Phase 1 - Package Foundation (Complete)
 
 - ✅ `PackageSource` trait — abstract read access

@@ -2,13 +2,10 @@
 //!
 //! This module provides expression evaluation, path resolution, scope management,
 //! and render plan generation.
-//!
-//! ## Phase 4-5 Implementation
-//!
-//! - `Context` path resolution
-//! - Truthiness evaluation
-//! - Scope stack for loops
-//! - `RenderPlan` generation
+
+pub(crate) mod conversion;
+pub(crate) mod path;
+pub(crate) mod truthiness;
 
 /// Render error type.
 #[derive(Debug, thiserror::Error)]
@@ -27,18 +24,29 @@ pub enum RenderError {
         /// Path to the value.
         path: String,
         /// Actual value kind found.
-        actual: String, // Will be ValueKind enum in Phase 4
+        actual: String,
     },
 
-    /// Type mismatch during evaluation.
-    #[error("type mismatch at {path}: expected {expected}, found {actual}")]
+    /// Type mismatch during path resolution.
+    #[error("type mismatch at path '{path}': expected {expected}, found {actual}")]
     TypeMismatch {
-        /// Path to the value.
+        /// Path being resolved.
         path: String,
         /// Expected type.
-        expected: String,
+        expected: &'static str,
         /// Actual type found.
-        actual: String,
+        actual: &'static str,
+    },
+
+    /// Current item (`.`) used outside loop context.
+    #[error("current item '.' can only be used inside loops")]
+    CurrentItemOutsideLoop,
+
+    /// Cannot convert value to text for insertion.
+    #[error("cannot convert {value_type} to text")]
+    CannotConvertToText {
+        /// Type of value that cannot be converted.
+        value_type: String,
     },
 
     /// Block placement is not supported in DOCX structure.

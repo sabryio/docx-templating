@@ -66,9 +66,9 @@ pub mod syntax;
 pub mod xml;
 
 // Public re-exports
+pub use context::Context;
 pub use error::{Error, Result};
 // Additional re-exports will be added as types are implemented:
-// pub use context::Context;
 // pub use options::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
 // pub use rendered::RenderedDocument;
 // pub use template::Template;

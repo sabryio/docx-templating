@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## ⚠️ Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 2 complete — XML Text Normalization)
+**Current Version:** 0.0.1 (Phase 3 complete — Template Syntax Parser)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -13,8 +13,8 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 0:** Engineering Baseline
 - ✅ **Phase 1:** Package Foundation (ZIP/OPC handling)
 - ✅ **Phase 2:** XML Text Normalization
-- ⬜ **Phase 3:** Template Syntax Parser
-- ⬜ **Phase 4:** Context and Data Lookup
+- ✅ **Phase 3:** Template Syntax Parser
+- ⬜ **Phase 4:** Context and Data Lookup (in progress)
 - ⬜ **Phase 5:** Inline Variable Replacement → **v0.1.0 MVP**
 
 ## Planned Features
@@ -65,6 +65,22 @@ output.write_to_file("output.docx")?;
 - XML entity decoding (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`) via `Event::GeneralRef` handling
 - Malformed XML detection (unclosed elements)
 
+### Phase 3 — Template Syntax Parser
+
+- AST types: `Node` (Text, Variable, If, For, Comment), `Expression` (Path, Not), `Path`, `PathSegment`
+- `Span` type for source location tracking
+- Single-pass winnow 1.0.4 parser (no separate lexer)
+- Variable parsing: `{{name}}`, `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item)
+- Path expressions with field and index segments
+- `not` expression support: `{{not active}}`
+- Conditional blocks: `{% if condition %}...{% endif %}` with optional `{% else %}`
+- Loop blocks: `{% for item in items %}...{% endfor %}`
+- Comment nodes: `{# comment text #}`
+- Nested block support (loops inside conditionals, etc.)
+- Syntax error reporting with spans
+- Snapshot testing with `insta` for AST verification (12 snapshots)
+- Parser completely DOCX-independent (testable with plain strings)
+
 ## Architecture
 
 The library is organized into four layers:
@@ -96,8 +112,15 @@ src/
 │   ├── text_plane.rs      # TextPlane, TextFragment, XmlNodeId
 │   ├── rewriter.rs        # apply_replacements() two-pass rewriter
 │   └── normalize.rs       # Whitespace normalization (Phase 6+ stub)
-├── syntax/                # Template syntax parser (Phase 3 ⬜)
-├── engine/                # Template evaluation (Phase 4 ⬜)
+├── syntax/                # Template syntax parser (Phase 3 ✅)
+│   ├── ast.rs             # AST node definitions
+│   ├── span.rs            # Source location tracking
+│   ├── parser.rs          # winnow 1.0.4 parser
+│   └── snapshots/         # insta snapshot tests
+├── engine/                # Template evaluation (Phase 4 in progress)
+│   ├── path.rs            # Path resolution through JSON
+│   ├── truthiness.rs      # Boolean coercion for conditionals
+│   └── conversion.rs      # Value-to-string formatting
 └── render/                # XML mutation (Phase 5 ⬜)
 ```
 
