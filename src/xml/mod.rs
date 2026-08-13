@@ -1,0 +1,35 @@
+//! XML processing utilities for DOCX files.
+//!
+//! This module provides XML parsing, text extraction, escaping, and rewriting
+//! capabilities specific to Word's XML format.
+//!
+//! ## Phase 2 Implementation
+//!
+//! - `TextPlane` construction from fragmented XML text nodes
+//! - XML escaping utilities
+//! - XML rewriting while preserving structure
+//! - Whitespace preservation
+
+/// XML error type.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum XmlError {
+    /// XML is malformed.
+    #[error("malformed XML in part {part}")]
+    Malformed {
+        /// Part name where error occurred.
+        part: String,
+        /// Underlying XML parsing error.
+        #[source]
+        source: quick_xml::Error,
+    },
+
+    /// XML structure is unexpected.
+    #[error("unexpected XML structure in part {part}: {message}")]
+    UnexpectedStructure {
+        /// Part name where error occurred.
+        part: String,
+        /// Description of what was unexpected.
+        message: String,
+    },
+}

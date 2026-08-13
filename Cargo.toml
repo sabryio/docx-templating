@@ -1,6 +1,23 @@
 [package]
 name = "docx-templater"
-version = "0.1.0"
-edition = "2024"
+version = "0.0.1"
+edition = "2021"
+authors = ["docx-templater contributors"]
+description = "Rust library for DOCX templating with variable replacement, conditionals, and loops"
+readme = "README.md"
+repository = "https://github.com/yourusername/docx-templater"
+license = "MIT OR Apache-2.0"
+keywords = ["docx", "template", "document", "generation", "office"]
+categories = ["text-processing", "template-engine"]
 
 [dependencies]
+zip = "8.6.0"
+quick-xml = "0.41.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0.20"
+winnow = "1.0.4"
+
+[dev-dependencies]
+proptest = "1.4"
+insta = "1.39"
