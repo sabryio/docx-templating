@@ -199,6 +199,8 @@ impl<S: PackageSource> Template<S> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::package::InMemoryPackageSource;
     use serde_json::json;

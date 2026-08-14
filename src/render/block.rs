@@ -472,6 +472,8 @@ pub(crate) fn remove_paragraph_blocks(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     #[test]
@@ -1050,6 +1052,8 @@ pub(crate) fn insert_rows(xml: &[u8], before_index: usize, new_xml: &[u8]) -> Re
 
 #[cfg(test)]
 mod row_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     /// Minimal table XML: one <w:tbl> containing three <w:tr> rows.

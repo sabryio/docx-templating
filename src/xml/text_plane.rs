@@ -361,6 +361,8 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     // ── TextPlane construction ────────────────────────────────────────────────

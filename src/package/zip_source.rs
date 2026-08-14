@@ -115,6 +115,8 @@ impl PackageSource for ZipPackageSource {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::package::writer::PackageWriter;
     use crate::package::zip_writer::ZipPackageWriter;

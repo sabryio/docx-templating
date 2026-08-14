@@ -677,6 +677,8 @@ fn shift_node(node: &Node, delta: usize) -> Node {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::syntax::ast::PathSegment;
     use crate::syntax::Span;

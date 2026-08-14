@@ -75,7 +75,10 @@ pub(crate) fn apply_text_replacements(
     for (node_id, mut edits) in per_node {
         edits.sort_unstable_by_key(|b| std::cmp::Reverse(b.0));
 
-        let original = node_texts.get(&node_id).unwrap().clone();
+        let original = node_texts
+            .get(&node_id)
+            .ok_or(crate::xml::XmlError::NodeNotFound { node_id })?
+            .clone();
         let mut result = original;
 
         for (start, end, replacement) in edits {
@@ -169,6 +172,8 @@ fn partition_multiline_nodes(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::engine::TextReplacement;
     use crate::options::LineBreakPolicy;

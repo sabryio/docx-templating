@@ -36,6 +36,8 @@ pub fn validate_package(part_names: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     fn parts(names: &[&str]) -> Vec<String> {

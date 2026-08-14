@@ -43,4 +43,14 @@ pub enum XmlError {
         /// Description of what was unexpected.
         message: String,
     },
+
+    /// A text node ID referenced during replacement was not found in the text plane.
+    ///
+    /// This indicates an internal consistency error: the replacement map was built
+    /// from a different text plane than the one passed to the rewriter.
+    #[error("text node {node_id} not found in XML text plane (internal consistency error)")]
+    NodeNotFound {
+        /// The node ID that could not be found.
+        node_id: usize,
+    },
 }

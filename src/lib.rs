@@ -47,7 +47,13 @@
 //!
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs, missing_debug_implementations)]
+#![deny(
+    missing_docs,
+    missing_debug_implementations,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic
+)]
 
 // Public modules
 pub mod error;

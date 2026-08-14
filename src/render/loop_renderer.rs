@@ -294,6 +294,8 @@ fn adjust_replacement_offsets(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
     use super::*;
     use crate::engine::{LoopExpansion, LoopIteration};
     use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
@@ -708,6 +710,8 @@ fn adjust_row_replacement_offsets(
 
 #[cfg(test)]
 mod row_expansion_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::engine::{LoopIteration, TableRowLoopExpansion};
     use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};

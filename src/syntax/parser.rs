@@ -4,7 +4,7 @@
 //! The parser converts template strings into AST nodes.
 
 use winnow::{
-    ascii::{alpha1, digit1, space0, space1},
+    ascii::{alpha1, dec_uint, space0, space1},
     combinator::{alt, delimited, preceded, repeat, separated, terminated},
     stream::{LocatingSlice, Location},
     token::{take_till, take_until, take_while},
@@ -97,8 +97,13 @@ fn path_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Exp
 /// Parse a path: `.`, `name`, `user.name`, `items.0`.
 fn path_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Path> {
     // Handle current item: `.`
+    // Use nth(1).map_or to safely handle the case where `.` is the only character
+    // or is followed by a non-alphanumeric (e.g. `}}`, space, end of input).
     if input.starts_with('.')
-        && (input.len() == 1 || !input.chars().nth(1).unwrap().is_alphanumeric())
+        && !input
+            .chars()
+            .nth(1)
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
     {
         ".".parse_next(input)?;
         return Ok(Path::current());
@@ -111,7 +116,9 @@ fn path_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Path> {
 /// Parse a single path segment: field name or numeric index.
 fn path_segment_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<PathSegment> {
     alt((
-        digit1.map(|s: &str| PathSegment::Index(s.parse().unwrap())),
+        // dec_uint parses a decimal unsigned integer and fails cleanly on overflow —
+        // no unwrap, no panic, no try_map boilerplate.
+        dec_uint.map(PathSegment::Index),
         identifier_parser.map(PathSegment::Field),
     ))
     .parse_next(input)
@@ -279,6 +286,8 @@ fn try_endfor_tag(input: &mut LocatingSlice<&str>) -> winnow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
     use super::*;
 
     #[test]

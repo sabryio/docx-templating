@@ -361,6 +361,8 @@ fn emit_word_break_sequence(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     fn lbp_word_break() -> LineBreakPolicy {

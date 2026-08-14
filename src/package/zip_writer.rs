@@ -85,6 +85,8 @@ impl<W: Write + Seek> PackageWriter for ZipPackageWriter<W> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
     use crate::package::memory_source::InMemoryPackageSource;
 

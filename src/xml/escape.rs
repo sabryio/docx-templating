@@ -52,6 +52,8 @@ pub fn escape_attribute(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     // ── escape_text ───────────────────────────────────────────────────────────
