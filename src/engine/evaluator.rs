@@ -107,17 +107,43 @@ fn evaluate_if_node(
     let is_condition_true = is_truthy(&condition_value);
 
     if is_condition_true {
-        // Evaluate then branch - recursively process nested nodes
+        // Condition is true - process the then_branch content
         for node in &if_node.then_branch {
             evaluate_node_recursive(node, context, options, plan)?;
         }
+
+        // Now remove everything EXCEPT the then_branch content:
+        // - Remove from if_node.span.start to first_then_node.span.start (opening tag)
+        // - If there's an else branch, remove from last_then_node.span.end to if_node.span.end (else branch + closing tag)
+        // - If no else branch, remove from last_then_node.span.end to if_node.span.end (closing tag)
+
+        if let (Some(first), Some(last)) = (if_node.then_branch.first(), if_node.then_branch.last())
+        {
+            // Remove opening tag: {% if ... %}
+            plan.add_block_removal(if_node.span.start, first.span().start);
+
+            // Remove everything after the then branch content
+            plan.add_block_removal(last.span().end, if_node.span.end);
+        }
     } else if let Some(else_branch) = &if_node.else_branch {
-        // Evaluate else branch if it exists
+        // Condition is false but there's an else branch - process it
         for node in else_branch {
             evaluate_node_recursive(node, context, options, plan)?;
         }
+
+        // Remove everything EXCEPT the else_branch content:
+        // - Remove from if_node.span.start to first_else_node.span.start (if tag + then branch + else tag)
+        // - Remove from last_else_node.span.end to if_node.span.end (closing endif tag)
+
+        if let (Some(first), Some(last)) = (else_branch.first(), else_branch.last()) {
+            // Remove everything before the else branch content
+            plan.add_block_removal(if_node.span.start, first.span().start);
+
+            // Remove closing tag: {% endif %}
+            plan.add_block_removal(last.span().end, if_node.span.end);
+        }
     } else {
-        // Condition is false and no else branch - remove the block
+        // Condition is false and no else branch - remove the entire block
         plan.add_block_removal(if_node.span.start, if_node.span.end);
     }
 

@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## ⚠️ Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 5 complete — Inline Variable Replacement MVP)
+**Current Version:** 0.0.1 (Phase 6 complete — Conditionals)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -16,12 +16,20 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 3:** Template Syntax Parser
 - ✅ **Phase 4:** Context and Data Lookup
 - ✅ **Phase 5:** Inline Variable Replacement → **v0.1.0 MVP**
-- ⬜ **Phase 6:** Conditionals (v0.2.0)
-- ⬜ **Phase 7:** Loops (v0.3.0)
+- ✅ **Phase 6:** Conditionals → **v0.2.0**
+- ⬜ **Phase 7:** Paragraph Loops (v0.3.0)
+- ⬜ **Phase 8:** Table Loops and Nested Blocks (v0.4.0)
+
+## Features
+
+- **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item)
+- **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
+- **Safe XML escaping:** All user text automatically escaped
+- **Split placeholder handling:** Works even when placeholders span multiple XML runs
+- **Flexible context:** Accepts any `serde::Serialize` type
 
 ## Planned Features
 
-- **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
 - **Loops:** `{% for item in items %} ... {% endfor %}`
 - **Multi-part processing:** Headers, footers, footnotes
 
@@ -41,6 +49,16 @@ let output = Template::from_path("template.docx")?
     .render(data)?;
 
 output.write_to_file("output.docx")?;
+```
+
+### Conditionals
+
+Template files can use `{% if %}` blocks. The block tags are removed from the output; only the chosen branch content remains:
+
+```
+{% if user.active %}Welcome back, {{user.name}}!{% endif %}
+{% if user.vip %}VIP benefits apply.{% else %}Standard access.{% endif %}
+{% if not user.active %}Your account is inactive.{% endif %}
 ```
 
 ### Missing Value Policy
@@ -112,6 +130,21 @@ let template = Template::from_path("template.docx")?
 - All replacement text XML-escaped automatically
 - Bug fixed: winnow parser now uses `LocatingSlice` for correct forward-counting spans
 
+### Phase 6 — Conditionals
+
+- `{% if condition %}...{% endif %}` block evaluation with truthiness checking
+- `{% if condition %}...{% else %}...{% endif %}` with else branches
+- Nested conditionals: conditionals inside other conditionals work correctly
+- Variables inside conditionals: `{% if show %}{{name}}{% endif %}` evaluates both operations correctly
+- `not` expression support: `{% if not active %}` inverts truthiness
+- Template syntax removal: only the taken branch content appears in output (template tags removed)
+- `Node::span()` helper added to AST for unified offset access across node types
+- `RenderOperation` enum: unified representation for `TextReplacement` and `BlockRemoval`
+- Render layer restructure: separated `inline.rs` (variable substitution), `block.rs` (block removal), `part_renderer.rs` (orchestration)
+- `adjust_replacement_offsets()`: delta tracking to recalculate variable offsets after block removals
+- Reverse-order removal application: prevents cascading offset errors when removing multiple blocks
+- Technical debt documented: double text-plane extraction noted for future optimization (Phase 7+)
+
 ## Architecture
 
 The library is organized into four layers:
@@ -152,14 +185,16 @@ src/
 │   ├── span.rs            # Source location tracking
 │   ├── parser.rs          # winnow 1.0.4 parser (LocatingSlice for correct spans)
 │   └── snapshots/         # insta snapshot tests (12 snapshots)
-├── engine/                # Template evaluation (Phases 4-5 ✅)
+├── engine/                # Template evaluation (Phases 4-6 ✅)
 │   ├── path.rs            # Path resolution through JSON
 │   ├── truthiness.rs      # Boolean coercion for conditionals
 │   ├── conversion.rs      # Value-to-string formatting
-│   ├── evaluator.rs       # AST → RenderPlan evaluation
-│   └── plan.rs            # RenderPlan, TextReplacement types
-└── render/                # XML mutation (Phase 5 ✅)
-    └── mod.rs             # Phase 6+ block/paragraph rendering (stub)
+│   ├── evaluator.rs       # AST → RenderPlan evaluation (conditionals + variables)
+│   └── plan.rs            # RenderPlan, RenderOperation, TextReplacement, BlockRemoval
+└── render/                # XML mutation (Phases 5-6 ✅)
+    ├── inline.rs          # apply_text_replacements() variable substitution
+    ├── block.rs           # remove_paragraph_blocks() template tag removal
+    └── part_renderer.rs   # render_part() orchestration + offset adjustment
 ```
 
 ## Development

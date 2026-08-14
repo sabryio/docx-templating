@@ -129,7 +129,6 @@ fn write_part_rejects_path_traversal() {
 
 #[test]
 fn render_if_block_with_truthy_condition() {
-    use docx_templater::Template;
     use serde_json::json;
 
     let mut source = InMemoryPackageSource::new();
@@ -150,12 +149,16 @@ fn render_if_block_with_truthy_condition() {
 
     // Extract document.xml from the rendered ZIP
     let doc_xml = common::extract_document_xml(&rendered);
-    assert!(doc_xml.contains("Premium content"));
+
+    assert!(
+        doc_xml.contains("Premium content"),
+        "Should contain 'Premium content'"
+    );
+    assert!(!doc_xml.contains("{%"), "Should NOT contain template tags");
 }
 
 #[test]
 fn render_if_block_with_falsy_condition() {
-    use docx_templater::Template;
     use serde_json::json;
 
     let mut source = InMemoryPackageSource::new();
@@ -183,7 +186,6 @@ fn render_if_block_with_falsy_condition() {
 
 #[test]
 fn render_if_else_block() {
-    use docx_templater::Template;
     use serde_json::json;
 
     let mut source = InMemoryPackageSource::new();
@@ -216,7 +218,6 @@ fn render_if_else_block() {
 
 #[test]
 fn render_nested_conditionals() {
-    use docx_templater::Template;
     use serde_json::json;
 
     let mut source = InMemoryPackageSource::new();
@@ -262,7 +263,6 @@ fn render_nested_conditionals() {
 
 #[test]
 fn render_conditional_with_variable_substitution() {
-    use docx_templater::Template;
     use serde_json::json;
 
     let mut source = InMemoryPackageSource::new();

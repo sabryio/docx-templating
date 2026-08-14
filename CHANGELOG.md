@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1] - Phase 6 Complete - 2026-08-14
+
+### Phase 6 - Conditionals (Complete)
+
+- ✅ Conditional block evaluation: `{% if condition %}...{% endif %}`
+- ✅ Else branch support: `{% if condition %}...{% else %}...{% endif %}`
+- ✅ Nested conditionals: conditionals inside other conditionals
+- ✅ Variables inside conditionals: `{% if show_name %}{{name}}{% endif %}`
+- ✅ `not` expression in conditions: `{% if not active %}`
+- ✅ Truthiness evaluation (BR-020/BR-021): falsy values are `null`, `false`, `0`, `""`, `[]`, `{}`
+- ✅ Template syntax removal: only the taken branch content appears in output
+- ✅ `Node::span()` helper method added to AST for offset calculations
+- ✅ `RenderOperation` enum: unified `TextReplacement` and `BlockRemoval` operations
+- ✅ Render layer restructure: `inline.rs`, `block.rs`, `part_renderer.rs` modules
+- ✅ `remove_paragraph_blocks()`: applies block removals via reverse-order text manipulation
+- ✅ `adjust_replacement_offsets()`: recalculates variable offsets after block removals (delta tracking)
+- ✅ Offset adjustment strategy: handles interaction between block removals and variable substitutions
+- **Tests:** 14 new tests (7 evaluator + 3 block + 2 part_renderer + 5 integration - 1 multi-block commented); total **195 lib + 13 integration + 16 doc = 224 passing**
+- **Technical debt documented:** Double text-plane extraction pattern noted for Phase 7+ optimization
+
 ### Added
 
 - Initial project structure and engineering baseline

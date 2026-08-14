@@ -27,6 +27,19 @@ pub enum Node {
     Comment(CommentNode),
 }
 
+impl Node {
+    /// Get the span of this node.
+    pub fn span(&self) -> &Span {
+        match self {
+            Node::Text(n) => &n.span,
+            Node::Variable(n) => &n.span,
+            Node::If(n) => &n.span,
+            Node::For(n) => &n.span,
+            Node::Comment(n) => &n.span,
+        }
+    }
+}
+
 /// Plain text node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextNode {
