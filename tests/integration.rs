@@ -498,3 +498,212 @@ fn single_para_inline_conditional_regression() {
         "body text must be absent when false"
     );
 }
+
+// ── Paragraph loops ───────────────────────────────────────────────────────────
+//
+// In real DOCX files a user writes:
+//
+//   {% for item in items %}
+//
+//   {{item.name}}
+//
+//   {% endfor %}
+//
+// Word places each line in its own <w:p>.  The tag paragraphs must be removed
+// and the body paragraph duplicated once per array element with variable
+// substitution applied to each copy.
+
+/// Three-paragraph loop template:
+///   0 — `{% for item in items %}`
+///   1 — `{{item.name}}`
+///   2 — `{% endfor %}`
+fn loop_para_doc() -> Vec<u8> {
+    br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% for item in items %}</w:t></w:r></w:p><w:p><w:r><w:t>{{item.name}}</w:t></w:r></w:p><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p></w:body></w:document>"#.to_vec()
+}
+
+#[test]
+fn loop_object_array_two_elements() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let rendered = template
+        .render(json!({"items": [{"name": "Keyboard"}, {"name": "Mouse"}]}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(doc_xml.contains("Keyboard"), "first item should appear");
+    assert!(doc_xml.contains("Mouse"), "second item should appear");
+    assert!(!doc_xml.contains("{%"), "no loop tags should remain");
+    assert!(
+        !doc_xml.contains("{{"),
+        "no unresolved placeholders should remain"
+    );
+
+    // Items appear in array order.
+    let pos_k = doc_xml.find("Keyboard").unwrap();
+    let pos_m = doc_xml.find("Mouse").unwrap();
+    assert!(pos_k < pos_m, "items must appear in array order");
+}
+
+#[test]
+fn loop_empty_array_removes_all_loop_paragraphs() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let rendered = template.render(json!({"items": []})).unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(!doc_xml.contains("{%"), "no loop tags should remain");
+    assert!(!doc_xml.contains("{{"), "no placeholders should remain");
+    assert!(
+        !doc_xml.contains("item.name"),
+        "template body should be gone"
+    );
+}
+
+#[test]
+fn loop_single_element() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let rendered = template
+        .render(json!({"items": [{"name": "Monitor"}]}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(doc_xml.contains("Monitor"));
+    assert!(!doc_xml.contains("{%"));
+    assert!(!doc_xml.contains("{{"));
+}
+
+#[test]
+fn loop_three_elements_all_rendered() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let rendered = template
+        .render(json!({"items": [
+            {"name": "Alpha"},
+            {"name": "Beta"},
+            {"name": "Gamma"}
+        ]}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(doc_xml.contains("Alpha"));
+    assert!(doc_xml.contains("Beta"));
+    assert!(doc_xml.contains("Gamma"));
+    assert!(!doc_xml.contains("{%"));
+
+    // Order preserved.
+    assert!(doc_xml.find("Alpha").unwrap() < doc_xml.find("Beta").unwrap());
+    assert!(doc_xml.find("Beta").unwrap() < doc_xml.find("Gamma").unwrap());
+}
+
+#[test]
+fn loop_primitive_array_with_current_item() {
+    use serde_json::json;
+
+    // Template uses `{{.}}` to reference the current primitive value.
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% for tag in tags %}</w:t></w:r></w:p><w:p><w:r><w:t>{{.}}</w:t></w:r></w:p><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p></w:body></w:document>"#;
+    let template = common::template_from_source(make_source(doc_xml));
+    let rendered = template
+        .render(json!({"tags": ["rust", "docx", "templating"]}))
+        .unwrap();
+    let doc_xml_out = common::extract_document_xml(&rendered);
+
+    assert!(doc_xml_out.contains("rust"));
+    assert!(doc_xml_out.contains("docx"));
+    assert!(doc_xml_out.contains("templating"));
+    assert!(!doc_xml_out.contains("{%"));
+}
+
+#[test]
+fn loop_non_iterable_returns_error() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let result = template.render(json!({"items": "not an array"}));
+    assert!(
+        result.is_err(),
+        "non-array iterable should produce an error"
+    );
+}
+
+#[test]
+fn loop_missing_iterable_treated_as_empty() {
+    use serde_json::json;
+
+    // Missing key: treated as empty array — loop body removed, no error.
+    let template = common::template_from_source(make_source(&loop_para_doc()));
+    let rendered = template.render(json!({})).unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(!doc_xml.contains("{%"));
+    assert!(!doc_xml.contains("{{"));
+}
+
+#[test]
+fn loop_variable_substitution_inside_body() {
+    use serde_json::json;
+
+    // Body has two variables: item.name and item.qty.
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% for item in items %}</w:t></w:r></w:p><w:p><w:r><w:t>{{item.name}} x{{item.qty}}</w:t></w:r></w:p><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p></w:body></w:document>"#;
+    let template = common::template_from_source(make_source(doc_xml));
+    let rendered = template
+        .render(json!({"items": [
+            {"name": "Pen", "qty": 3},
+            {"name": "Pad", "qty": 1}
+        ]}))
+        .unwrap();
+    let out = common::extract_document_xml(&rendered);
+
+    assert!(out.contains("Pen x3"));
+    assert!(out.contains("Pad x1"));
+    assert!(!out.contains("{%"));
+    assert!(!out.contains("{{"));
+}
+
+#[test]
+fn loop_preserves_surrounding_paragraphs() {
+    use serde_json::json;
+
+    // Document: header | {% for %} | body | {% endfor %} | footer
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Header</w:t></w:r></w:p><w:p><w:r><w:t>{% for item in items %}</w:t></w:r></w:p><w:p><w:r><w:t>{{item.name}}</w:t></w:r></w:p><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p><w:p><w:r><w:t>Footer</w:t></w:r></w:p></w:body></w:document>"#;
+    let template = common::template_from_source(make_source(doc_xml));
+    let rendered = template
+        .render(json!({"items": [{"name": "Item1"}, {"name": "Item2"}]}))
+        .unwrap();
+    let out = common::extract_document_xml(&rendered);
+
+    assert!(out.contains("Header"), "header paragraph must survive");
+    assert!(out.contains("Footer"), "footer paragraph must survive");
+    assert!(out.contains("Item1"));
+    assert!(out.contains("Item2"));
+
+    // Order: Header → Item1 → Item2 → Footer.
+    let h = out.find("Header").unwrap();
+    let i1 = out.find("Item1").unwrap();
+    let i2 = out.find("Item2").unwrap();
+    let f = out.find("Footer").unwrap();
+    assert!(
+        h < i1 && i1 < i2 && i2 < f,
+        "document order must be preserved"
+    );
+}
+
+// ── Phase 7 regression: Phase 5/6 features still work after loop pipeline ─────
+
+#[test]
+fn variable_replacement_regression_after_loop_pipeline() {
+    use serde_json::json;
+
+    // A plain variable template — no loop — must still render correctly after
+    // the loop expansion step was added to part_renderer.
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello {{name}}!</w:t></w:r></w:p></w:body></w:document>"#;
+    let template = common::template_from_source(make_source(doc_xml));
+    let rendered = template.render(json!({"name": "Ada"})).unwrap();
+    let out = common::extract_document_xml(&rendered);
+
+    assert!(out.contains("Hello Ada!"));
+}

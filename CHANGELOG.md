@@ -7,7 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Phase 6 — Multi-Paragraph Conditionals (Complete)
+### Phase 7 — Paragraph Loops (Complete)
+
+- ✅ `{% for item in items %}...{% endfor %}` iteration over paragraph-level blocks
+- ✅ Body paragraphs duplicated once per array element; tag paragraphs removed entirely
+- ✅ Object arrays: `{{item.field}}` resolves against each element's scope
+- ✅ Primitive arrays: `{{.}}` (current item) resolves to the primitive value
+- ✅ Empty array: all loop paragraphs removed, no error, no empty lines
+- ✅ Missing/null iterable: treated as empty (same behaviour as empty array)
+- ✅ Non-array iterable: returns `RenderError::ExpectedIterable` with path and actual type
+- ✅ Multiple variables in same body paragraph: `{{item.name}} x{{item.qty}}`
+- ✅ Surrounding paragraphs preserved in correct order (header → items → footer)
+- ✅ Multiple loop expansions in one document (sequential, correct index adjustment)
+- ✅ `EvalScope` — per-iteration scope struct that checks the loop item name before the outer context; `PathSegment::Current` resolves to the loop item directly
+- ✅ `evaluate_to_plan_with_scope` — internal variant that accepts an `EvalScope` for use by the loop renderer
+- ✅ `shift_ast_spans(ast, delta)` — normalises body AST spans to fragment-relative offsets so substitution works against the extracted body fragment
+- ✅ `RenderOperation::LoopExpansion(LoopExpansion)` variant added alongside `ParagraphRemoval` and `BlockRemoval`
+- ✅ `LoopExpansion` / `LoopIteration` types in `engine/plan.rs`
+- ✅ `extract_paragraphs_xml(xml, indices)` in `render/block.rs` — streaming extraction of target `<w:p>` bytes as a reusable fragment
+- ✅ `insert_paragraphs(xml, before_index, new_xml)` in `render/block.rs` — splices rendered copies before the template paragraphs
+- ✅ `apply_loop_expansions` in `render/loop_renderer.rs` — per-iteration direct fragment rendering with `EvalScope`, then insert + remove
+- ✅ `render_part` gains Step 0: loop expansion before existing steps 1–4; signature gains `&TemplateOptions`
+- ✅ **Bug fix in `inline.rs`:** `apply_text_replacements` now collects all per-node edits first and applies them in reverse-offset order against the original node text, preventing index-out-of-bounds when two replacements target the same `<w:t>` element
+- **Tests:** 18 new unit tests (5 evaluator + 5 block + 5 loop_renderer + 1 plan + 2 inline) + 10 integration tests; **inline.rs regression** caught and fixed by this test expansion; total **229 lib + 31 integration + 16 doc = 276 passing**
 
 - ✅ `{% if %}...{% endif %}` blocks spanning multiple `<w:p>` elements now work correctly
 - ✅ Tag-only paragraphs (`{% if user.active %}`, `{% endif %}`) are removed entirely — no empty lines left behind

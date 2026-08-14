@@ -11,60 +11,82 @@ use std::collections::HashMap;
 ///
 /// Converts offset-based replacements to node-based replacements and applies them
 /// to the XML using the text plane mapping.
+///
+/// Multiple replacements that fall within the same `<w:t>` node are handled
+/// correctly by applying them all against the **original** node text (from the
+/// TextPlane snapshot), working from the rightmost replacement to the leftmost so
+/// that earlier offsets remain valid as text is inserted/removed.
 pub(crate) fn apply_text_replacements(
     xml: &[u8],
     replacements: &[&TextReplacement],
     text_plane: &TextPlane,
     part_name: &str,
 ) -> Result<Vec<u8>> {
-    // Convert offset-based replacements to node-based replacements
-    let mut node_texts: HashMap<usize, String> = HashMap::new();
+    // Start with a snapshot of each node's original text.
+    let mut node_texts: HashMap<usize, String> = text_plane
+        .fragments
+        .iter()
+        .enumerate()
+        .map(|(id, frag)| (id, text_plane.text[frag.start..frag.end].to_string()))
+        .collect();
 
-    // Start by getting the original text for each node
-    for (node_id, fragment) in text_plane.fragments.iter().enumerate() {
-        let original_text = &text_plane.text[fragment.start..fragment.end];
-        node_texts.insert(node_id, original_text.to_string());
-    }
+    // Group replacements by node, preserving per-replacement details.
+    // A replacement may span multiple nodes; for multi-node replacements the
+    // full replacement text goes into the first node and the rest are emptied.
+    //
+    // Within each node, apply replacements in **reverse offset order** so that
+    // earlier replacements in the same node don't invalidate later ones.
+    // We work against the ORIGINAL node text (captured above) not the
+    // incrementally-mutated one.
 
-    // Apply each replacement to the affected nodes
+    // Collect (node_id, node_start_offset, node_end_offset, replacement_text) tuples.
+    let mut per_node: HashMap<usize, Vec<(usize, usize, String)>> = HashMap::new();
+
     for text_repl in replacements {
         let nodes = text_plane.nodes_in_range(text_repl.start, text_repl.end);
 
-        for &node_id in &nodes {
-            // Find the fragment for this node
+        for (i, &node_id) in nodes.iter().enumerate() {
             let fragment = &text_plane.fragments[node_id];
-
-            // Calculate the overlap between the replacement range and this fragment
             let replace_start_in_text = text_repl.start.max(fragment.start);
             let replace_end_in_text = text_repl.end.min(fragment.end);
-
-            // Convert to offsets within the node's text
             let node_start_offset = replace_start_in_text - fragment.start;
             let node_end_offset = replace_end_in_text - fragment.start;
 
-            // Get current node text
-            let current_text = node_texts.get(&node_id).unwrap();
-
-            // Build new text: prefix + replacement + suffix
-            let prefix = &current_text[..node_start_offset];
-            let suffix = &current_text[node_end_offset..];
-
-            // For multi-node replacements, put the replacement in the first node, empty the rest
-            let new_text = if nodes.len() == 1 {
-                format!("{}{}{}", prefix, text_repl.replacement, suffix)
+            // First node in a multi-node span gets the replacement text; others are cleared.
+            let replacement_text = if i == 0 {
+                // XML-escape the replacement value.
+                crate::xml::escape::escape_text(&text_repl.replacement).to_string()
             } else {
-                if node_id == nodes[0] {
-                    format!("{}{}{}", prefix, text_repl.replacement, suffix)
-                } else {
-                    String::new()
-                }
+                String::new()
             };
 
-            node_texts.insert(node_id, new_text);
+            per_node.entry(node_id).or_default().push((
+                node_start_offset,
+                node_end_offset,
+                replacement_text,
+            ));
         }
     }
 
-    // Apply replacements to XML using existing Phase 2 infrastructure
+    // Apply all replacements for each node to the original text, highest offset first.
+    for (node_id, mut edits) in per_node {
+        // Sort descending by start offset so each edit doesn't shift later ones.
+        edits.sort_unstable_by_key(|b| std::cmp::Reverse(b.0));
+
+        let original = node_texts.get(&node_id).unwrap().clone();
+        let mut result = original;
+
+        for (start, end, replacement) in edits {
+            // Safety: the offsets were computed against the original text and
+            // we process them highest-first, so they never overlap after sorting.
+            if end <= result.len() && start <= end {
+                result.replace_range(start..end, &replacement);
+            }
+        }
+
+        node_texts.insert(node_id, result);
+    }
+
     crate::xml::rewriter::apply_replacements(xml, &node_texts, part_name)
 }
 

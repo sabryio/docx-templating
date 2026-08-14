@@ -171,7 +171,8 @@ impl<S: PackageSource> Template<S> {
         let original_xml = self.source.read_part(DOCUMENT)?.ok_or_else(|| {
             crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_string())
         })?;
-        let modified_xml = crate::render::render_part(&original_xml, &plan, &self.text_plane)?;
+        let modified_xml =
+            crate::render::render_part(&original_xml, &plan, &self.text_plane, &self.options)?;
 
         // Create output package
         let mut output_bytes = Vec::new();

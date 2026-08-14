@@ -3,27 +3,98 @@
 //! Evaluates parsed template AST against context data to produce render plans.
 
 use crate::context::Context;
-use crate::engine::plan::{RenderPlan, TextReplacement};
+use crate::engine::plan::{LoopIteration, RenderPlan, TextReplacement};
 use crate::engine::{
     conversion::value_to_string, path::resolve_path, truthiness::is_truthy, RenderError,
 };
 use crate::options::{MissingValuePolicy, TemplateOptions};
-use crate::syntax::ast::{Expression, Node, Path};
+use crate::syntax::ast::{Expression, Node, Path, PathSegment};
 use crate::xml::text_plane::TextPlane;
+use serde_json::Value;
+
+// ---------------------------------------------------------------------------
+// Scope
+// ---------------------------------------------------------------------------
+
+/// Evaluation scope that threads the outer context with an optional loop item.
+///
+/// Keeping scope separate from `Context` avoids leaking engine state into the
+/// public API. `Context` stays immutable; `EvalScope` is an ephemeral stack
+/// frame used only during evaluation.
+///
+/// # SRP
+/// Owns scope resolution only — no rendering, no XML knowledge.
+pub(crate) struct EvalScope<'a> {
+    context: &'a Context,
+    /// Present inside a `{% for %}` body; absent at the top level.
+    loop_item: Option<(&'a str, &'a Value)>,
+}
+
+impl<'a> EvalScope<'a> {
+    /// Top-level scope — no loop item in context.
+    pub(crate) fn new(context: &'a Context) -> Self {
+        Self {
+            context,
+            loop_item: None,
+        }
+    }
+
+    /// Create a child scope for one loop iteration.
+    pub(crate) fn for_item(
+        context: &'a Context,
+        item_name: &'a str,
+        item_value: &'a Value,
+    ) -> Self {
+        Self {
+            context,
+            loop_item: Some((item_name, item_value)),
+        }
+    }
+
+    /// Resolve a path, checking the loop item name before the outer context.
+    fn resolve_path(&self, path: &Path) -> crate::Result<Option<&Value>> {
+        // Current item (`.`) always resolves to the innermost loop value.
+        if path.segments == [PathSegment::Current] {
+            return match self.loop_item {
+                Some((_, val)) => Ok(Some(val)),
+                None => Err(RenderError::CurrentItemOutsideLoop.into()),
+            };
+        }
+
+        // If the first segment matches the loop variable name, resolve the
+        // remainder against the item value rather than the outer context.
+        if let (Some((name, val)), Some(PathSegment::Field(first))) =
+            (self.loop_item, path.segments.first())
+        {
+            if first == name {
+                let tail = Path::new(path.segments[1..].to_vec());
+                if tail.segments.is_empty() {
+                    return Ok(Some(val));
+                }
+                return resolve_path(val, &tail);
+            }
+        }
+
+        resolve_path(self.context.root(), path)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public entry point
+// ---------------------------------------------------------------------------
 
 /// Evaluate an AST to produce a render plan.
 ///
 /// Walks the AST nodes and resolves variable placeholders against the context,
-/// building a plan of text replacements and block/paragraph removals.
-///
-/// Phase 6 handles Variable and If nodes. For blocks are still unsupported.
+/// building a plan of text replacements, block/paragraph removals, and loop
+/// expansions.
 ///
 /// # Errors
 ///
 /// Returns error if:
 /// - A variable path cannot be resolved and policy is Error
 /// - A value cannot be converted to string
-/// - Unsupported node types (For) are encountered
+/// - `{% for %}` iterates over a non-array value
 pub fn evaluate_to_plan(
     ast: &[Node],
     context: &Context,
@@ -31,84 +102,102 @@ pub fn evaluate_to_plan(
     part_name: &str,
     text_plane: &TextPlane,
 ) -> crate::Result<RenderPlan> {
+    let scope = EvalScope::new(context);
+    evaluate_to_plan_with_scope(ast, &scope, options, part_name, text_plane)
+}
+
+/// Internal variant that accepts an already-constructed `EvalScope`.
+///
+/// Used by the loop renderer to pass a scope that carries the current loop
+/// item, enabling `{{item.field}}` and `{{.}}` resolution inside loop bodies
+/// without re-wrapping the context into a new `Context` object.
+pub(crate) fn evaluate_to_plan_with_scope(
+    ast: &[Node],
+    scope: &EvalScope<'_>,
+    options: &TemplateOptions,
+    part_name: &str,
+    text_plane: &TextPlane,
+) -> crate::Result<RenderPlan> {
     let mut plan = RenderPlan::new(part_name.to_string());
 
     for node in ast {
-        match node {
-            Node::Text(_) => {}
-            Node::Variable(var_node) => {
-                let replacement = evaluate_variable(&var_node.expression, context, options)?;
-                plan.add_replacement(TextReplacement::new(
-                    var_node.span.start,
-                    var_node.span.end,
-                    replacement,
-                ));
-            }
-            Node::If(if_node) => {
-                evaluate_if_node(if_node, context, options, text_plane, &mut plan)?;
-            }
-            Node::For(_) => {
-                return Err(RenderError::UnsupportedBlockPlacement {
-                    message: "loops not yet supported (Phase 7)".to_string(),
-                }
-                .into());
-            }
-            Node::Comment(_) => {}
-        }
+        evaluate_node(node, scope, options, text_plane, &mut plan)?;
     }
 
     Ok(plan)
 }
 
-/// Evaluate a variable expression to a string.
-fn evaluate_variable(
-    expression: &Expression,
-    context: &Context,
-    options: &TemplateOptions,
-) -> crate::Result<String> {
-    let path = extract_path(expression)?;
+// ---------------------------------------------------------------------------
+// Node dispatch
+// ---------------------------------------------------------------------------
 
-    // Resolve the path in context
-    let value = resolve_path(context.root(), path)?;
-
-    match value {
-        Some(v) => {
-            // Convert value to string for document insertion
-            value_to_string(v)
-        }
-        None => {
-            // Apply missing value policy
-            match options.missing_value_policy {
-                MissingValuePolicy::Error => Err(RenderError::MissingValue {
-                    path: format_path(path),
-                }
-                .into()),
-                MissingValuePolicy::Empty => Ok(String::new()),
-                MissingValuePolicy::KeepPlaceholder => {
-                    // Reconstruct the placeholder syntax
-                    Ok(format!("{{{{{}}}}}", format_path(path)))
-                }
-            }
-        }
-    }
-}
-
-/// Evaluate an if node and add appropriate operations to the plan.
-fn evaluate_if_node(
-    if_node: &crate::syntax::ast::IfNode,
-    context: &Context,
+/// Evaluate a single node — shared by the top-level loop and recursive calls.
+fn evaluate_node(
+    node: &Node,
+    scope: &EvalScope<'_>,
     options: &TemplateOptions,
     text_plane: &TextPlane,
     plan: &mut RenderPlan,
 ) -> crate::Result<()> {
-    let condition_value = evaluate_condition(&if_node.condition, context)?;
+    match node {
+        Node::Text(_) | Node::Comment(_) => Ok(()),
+        Node::Variable(var_node) => {
+            let replacement = evaluate_variable(&var_node.expression, scope, options)?;
+            plan.add_replacement(TextReplacement::new(
+                var_node.span.start,
+                var_node.span.end,
+                replacement,
+            ));
+            Ok(())
+        }
+        Node::If(if_node) => evaluate_if_node(if_node, scope, options, text_plane, plan),
+        Node::For(for_node) => evaluate_for_node(for_node, scope, options, text_plane, plan),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Variable evaluation
+// ---------------------------------------------------------------------------
+
+fn evaluate_variable(
+    expression: &Expression,
+    scope: &EvalScope<'_>,
+    options: &TemplateOptions,
+) -> crate::Result<String> {
+    let path = extract_path(expression)?;
+    let value = scope.resolve_path(path)?;
+
+    match value {
+        Some(v) => value_to_string(v),
+        None => match options.missing_value_policy {
+            MissingValuePolicy::Error => Err(RenderError::MissingValue {
+                path: format_path(path),
+            }
+            .into()),
+            MissingValuePolicy::Empty => Ok(String::new()),
+            MissingValuePolicy::KeepPlaceholder => Ok(format!("{{{{{}}}}}", format_path(path))),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// If evaluation
+// ---------------------------------------------------------------------------
+
+fn evaluate_if_node(
+    if_node: &crate::syntax::ast::IfNode,
+    scope: &EvalScope<'_>,
+    options: &TemplateOptions,
+    text_plane: &TextPlane,
+    plan: &mut RenderPlan,
+) -> crate::Result<()> {
+    let condition_value = evaluate_condition(&if_node.condition, scope)?;
     let is_condition_true = is_truthy(&condition_value);
 
     if is_condition_true {
         for node in &if_node.then_branch {
-            evaluate_node_recursive(node, context, options, text_plane, plan)?;
+            evaluate_node(node, scope, options, text_plane, plan)?;
         }
-
         if let (Some(first), Some(last)) = (if_node.then_branch.first(), if_node.then_branch.last())
         {
             emit_removal(if_node.span.start, first.span().start, text_plane, plan);
@@ -116,9 +205,8 @@ fn evaluate_if_node(
         }
     } else if let Some(else_branch) = &if_node.else_branch {
         for node in else_branch {
-            evaluate_node_recursive(node, context, options, text_plane, plan)?;
+            evaluate_node(node, scope, options, text_plane, plan)?;
         }
-
         if let (Some(first), Some(last)) = (else_branch.first(), else_branch.last()) {
             emit_removal(if_node.span.start, first.span().start, text_plane, plan);
             emit_removal(last.span().end, if_node.span.end, text_plane, plan);
@@ -129,6 +217,151 @@ fn evaluate_if_node(
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// For evaluation
+// ---------------------------------------------------------------------------
+
+fn evaluate_for_node(
+    for_node: &crate::syntax::ast::ForNode,
+    scope: &EvalScope<'_>,
+    options: &TemplateOptions,
+    text_plane: &TextPlane,
+    plan: &mut RenderPlan,
+) -> crate::Result<()> {
+    let iterable_path = extract_path(&for_node.iterable)?;
+    let iterable_value = scope.resolve_path(iterable_path)?;
+
+    let array = match iterable_value {
+        None | Some(Value::Null) => {
+            // Treat missing/null as empty — remove all loop paragraphs cleanly.
+            emit_loop_removal_all(for_node, text_plane, plan);
+            return Ok(());
+        }
+        Some(Value::Array(arr)) => arr,
+        Some(other) => {
+            return Err(RenderError::ExpectedIterable {
+                path: format_path(iterable_path),
+                actual: type_name(other).to_string(),
+            }
+            .into());
+        }
+    };
+
+    if array.is_empty() {
+        emit_loop_removal_all(for_node, text_plane, plan);
+        return Ok(());
+    }
+
+    // Identify tag paragraphs ({% for %} and {% endfor %} lines) and body
+    // paragraphs (the template content between them).
+    //
+    // The for_node span covers the entire block. The body span runs from the
+    // end of the first body node to the start of the last, or from the end of
+    // the opening tag text to the start of the closing tag text when the body
+    // is empty.
+    let (tag_para_indices, body_para_indices) = resolve_loop_para_indices(for_node, text_plane);
+
+    // Compute the document-relative offset of the first body character so we
+    // can shift body AST spans to be fragment-relative (0-based).
+    // When the loop renderer extracts the body paragraphs as a standalone XML
+    // fragment, its TextPlane starts at offset 0.  Using document-relative
+    // spans against that plane would miss every substitution.
+    let body_start = for_node
+        .body
+        .first()
+        .map(|n| n.span().start)
+        .unwrap_or(for_node.span.end);
+
+    let body_ast_relative = shift_ast_spans(&for_node.body, body_start);
+
+    // Eagerly validate nested nodes against the first item's scope so type
+    // errors surface at evaluate-time rather than render-time.
+    if let Some(first_item) = array.first() {
+        let child_scope = EvalScope::for_item(scope.context, &for_node.item_name, first_item);
+        let mut _validation_plan = RenderPlan::new(plan.part_name.clone());
+        for node in &body_ast_relative {
+            evaluate_node(
+                node,
+                &child_scope,
+                options,
+                text_plane,
+                &mut _validation_plan,
+            )?;
+        }
+    }
+
+    let iterations = array
+        .iter()
+        .map(|item_value| LoopIteration {
+            item_value: item_value.clone(),
+            item_name: for_node.item_name.clone(),
+            body_ast: body_ast_relative.clone(),
+        })
+        .collect();
+
+    plan.add_loop_expansion(tag_para_indices, body_para_indices, iterations);
+    Ok(())
+}
+
+/// Remove every paragraph covered by the for block when the array is empty or missing.
+fn emit_loop_removal_all(
+    for_node: &crate::syntax::ast::ForNode,
+    text_plane: &TextPlane,
+    plan: &mut RenderPlan,
+) {
+    emit_removal(for_node.span.start, for_node.span.end, text_plane, plan);
+}
+
+/// Determine which paragraph indices are tag lines vs. body lines for a for block.
+///
+/// The opening `{% for %}` tag and closing `{% endfor %}` tag each occupy their
+/// own `<w:p>` element (the standard Word layout).  Body paragraphs are those
+/// between them.
+///
+/// Returns `(tag_indices, body_indices)`.  If the block is single-paragraph
+/// (tag and body in the same `<w:p>`) both sets may overlap — the caller
+/// handles that via `emit_removal` in `emit_loop_removal_all`.
+fn resolve_loop_para_indices(
+    for_node: &crate::syntax::ast::ForNode,
+    text_plane: &TextPlane,
+) -> (Vec<usize>, Vec<usize>) {
+    let body_start = for_node
+        .body
+        .first()
+        .map(|n| n.span().start)
+        .unwrap_or(for_node.span.end);
+    let body_end = for_node
+        .body
+        .last()
+        .map(|n| n.span().end)
+        .unwrap_or(for_node.span.start);
+
+    // Tag paragraphs: fully covered by the opening or closing tag text ranges.
+    let open_tag_paras = text_plane.paragraphs_in_range(for_node.span.start, body_start);
+    let close_tag_paras = text_plane.paragraphs_in_range(body_end, for_node.span.end);
+
+    let mut tag_para_indices: Vec<usize> = open_tag_paras
+        .iter()
+        .chain(close_tag_paras.iter())
+        .copied()
+        .collect();
+    tag_para_indices.sort_unstable();
+    tag_para_indices.dedup();
+
+    // Body paragraphs: fully covered by [body_start, body_end).
+    let body_para_indices = if body_start < body_end {
+        text_plane.paragraphs_in_range(body_start, body_end)
+    } else {
+        Vec::new()
+    };
+
+    (tag_para_indices, body_para_indices)
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
 
 /// Emit either a `ParagraphRemoval` or a `BlockRemoval` for the range `[start, end)`.
 ///
@@ -146,19 +379,12 @@ fn emit_removal(start: usize, end: usize, text_plane: &TextPlane, plan: &mut Ren
     let para_indices = text_plane.paragraphs_in_range(start, end);
 
     if para_indices.is_empty() {
-        // Entirely within a single paragraph — inline text removal.
         plan.add_block_removal(start, end);
         return;
     }
 
-    // Schedule whole-paragraph deletion for fully-covered paragraphs.
     plan.add_paragraph_removal(para_indices.clone());
 
-    // Check whether any text outside those fully-covered paragraphs remains
-    // in the removal range and needs an inline BlockRemoval.
-    //
-    // This handles the edge case where the removal range begins or ends
-    // mid-paragraph (e.g. "Hello {% if x %}" — "Hello " must stay).
     let covered_start = text_plane
         .boundaries
         .iter()
@@ -175,64 +401,27 @@ fn emit_removal(start: usize, end: usize, text_plane: &TextPlane, plan: &mut Ren
         .max()
         .unwrap_or(end);
 
-    // Prefix remainder (before the first fully-covered paragraph).
     if start < covered_start {
         plan.add_block_removal(start, covered_start);
     }
-
-    // Suffix remainder (after the last fully-covered paragraph).
     if covered_end < end {
         plan.add_block_removal(covered_end, end);
     }
 }
 
-/// Recursively evaluate a single node (for nested blocks).
-fn evaluate_node_recursive(
-    node: &Node,
-    context: &Context,
-    options: &TemplateOptions,
-    text_plane: &TextPlane,
-    plan: &mut RenderPlan,
-) -> crate::Result<()> {
-    match node {
-        Node::Text(_) => Ok(()),
-        Node::Variable(var_node) => {
-            let replacement = evaluate_variable(&var_node.expression, context, options)?;
-            plan.add_replacement(TextReplacement::new(
-                var_node.span.start,
-                var_node.span.end,
-                replacement,
-            ));
-            Ok(())
-        }
-        Node::If(if_node) => evaluate_if_node(if_node, context, options, text_plane, plan),
-        Node::For(_) => Err(RenderError::UnsupportedBlockPlacement {
-            message: "loops not yet supported (Phase 7)".to_string(),
-        }
-        .into()),
-        Node::Comment(_) => Ok(()),
-    }
-}
-
-/// Evaluate a condition expression to a JSON value.
-fn evaluate_condition(
-    expression: &Expression,
-    context: &Context,
-) -> crate::Result<serde_json::Value> {
+fn evaluate_condition(expression: &Expression, scope: &EvalScope<'_>) -> crate::Result<Value> {
     match expression {
         Expression::Path(path) => {
-            let value = resolve_path(context.root(), path)?;
-            Ok(value.cloned().unwrap_or(serde_json::Value::Null))
+            let value = scope.resolve_path(path)?;
+            Ok(value.cloned().unwrap_or(Value::Null))
         }
         Expression::Not(inner_expr) => {
-            let inner_value = evaluate_condition(inner_expr, context)?;
-            // Invert truthiness by evaluating and returning opposite boolean
-            Ok(serde_json::Value::Bool(!is_truthy(&inner_value)))
+            let inner_value = evaluate_condition(inner_expr, scope)?;
+            Ok(Value::Bool(!is_truthy(&inner_value)))
         }
     }
 }
 
-/// Extract Path from an Expression (Phase 5: only handles Path expressions).
 fn extract_path(expression: &Expression) -> crate::Result<&Path> {
     match expression {
         Expression::Path(path) => Ok(path),
@@ -243,14 +432,10 @@ fn extract_path(expression: &Expression) -> crate::Result<&Path> {
     }
 }
 
-/// Format a Path as a string for error messages.
 fn format_path(path: &Path) -> String {
-    use crate::syntax::ast::PathSegment;
-
     if path.segments.is_empty() {
         return String::from(".");
     }
-
     path.segments
         .iter()
         .map(|seg| match seg {
@@ -261,6 +446,71 @@ fn format_path(path: &Path) -> String {
         .collect::<Vec<_>>()
         .join(".")
 }
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Shift all span offsets in an AST by `delta`, returning a new AST.
+///
+/// Body AST nodes are parsed with document-relative offsets. When the loop
+/// body is extracted as a standalone XML fragment, its TextPlane starts at
+/// offset 0. Subtracting `body_start` from every span makes the body AST
+/// usable against the fragment's TextPlane.
+pub(crate) fn shift_ast_spans(nodes: &[Node], delta: usize) -> Vec<Node> {
+    nodes.iter().map(|n| shift_node(n, delta)).collect()
+}
+
+fn shift_node(node: &Node, delta: usize) -> Node {
+    use crate::syntax::ast::{CommentNode, ForNode, IfNode, TextNode, VariableNode};
+    use crate::syntax::Span;
+
+    fn shift(span: &Span, delta: usize) -> Span {
+        Span::new(
+            span.part.clone(),
+            span.start.saturating_sub(delta),
+            span.end.saturating_sub(delta),
+        )
+    }
+
+    match node {
+        Node::Text(n) => Node::Text(TextNode {
+            text: n.text.clone(),
+            span: shift(&n.span, delta),
+        }),
+        Node::Variable(n) => Node::Variable(VariableNode {
+            expression: n.expression.clone(),
+            span: shift(&n.span, delta),
+        }),
+        Node::If(n) => Node::If(IfNode {
+            condition: n.condition.clone(),
+            then_branch: shift_ast_spans(&n.then_branch, delta),
+            else_branch: n.else_branch.as_ref().map(|b| shift_ast_spans(b, delta)),
+            span: shift(&n.span, delta),
+        }),
+        Node::For(n) => Node::For(ForNode {
+            item_name: n.item_name.clone(),
+            iterable: n.iterable.clone(),
+            body: shift_ast_spans(&n.body, delta),
+            span: shift(&n.span, delta),
+        }),
+        Node::Comment(n) => Node::Comment(CommentNode {
+            text: n.text.clone(),
+            span: shift(&n.span, delta),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -281,12 +531,12 @@ mod tests {
         })
     }
 
-    /// Empty text plane — no paragraph boundaries.
-    /// All `paragraphs_in_range` calls return `[]`, so every removal falls
-    /// through to `BlockRemoval`, preserving all pre-multi-paragraph behaviour.
+    /// Empty text plane — all removals fall through to `BlockRemoval`.
     fn empty_plane() -> TextPlane {
         TextPlane::new()
     }
+
+    // ── Variable tests ───────────────────────────────────────────────────────
 
     #[test]
     fn evaluate_simple_variable() {
@@ -327,7 +577,7 @@ mod tests {
     fn missing_value_with_error_policy() {
         let ast = vec![make_var_node("missing", 0, 11)];
         let ctx = Context::from_json(json!({}));
-        let opts = TemplateOptions::default(); // default is Error
+        let opts = TemplateOptions::default();
 
         let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane());
         assert!(result.is_err());
@@ -375,6 +625,8 @@ mod tests {
         assert_eq!(plan.text_replacements().len(), 0);
     }
 
+    // ── If tests ─────────────────────────────────────────────────────────────
+
     #[test]
     fn if_block_with_truthy_condition() {
         let ast = vec![Node::If(crate::syntax::ast::IfNode {
@@ -389,7 +641,6 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // Should evaluate the then branch
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
         assert_eq!(replacements[0].replacement, "Ada");
@@ -409,7 +660,6 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // Should add block removal
         let removals = plan.block_removals();
         assert_eq!(removals.len(), 1);
         assert_eq!(removals[0], (0, 40));
@@ -433,7 +683,6 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // Should evaluate then branch only
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
         assert_eq!(replacements[0].replacement, "VIP");
@@ -457,7 +706,6 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // Should evaluate else branch only
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
         assert_eq!(replacements[0].replacement, "Standard");
@@ -477,7 +725,6 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // not(false) = true, should include then branch
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
         assert_eq!(replacements[0].replacement, "Enabled");
@@ -509,24 +756,167 @@ mod tests {
         let plan =
             evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
-        // Both conditions true, should evaluate innermost variable
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
         assert_eq!(replacements[0].replacement, "VIP Content");
     }
 
+    // ── For tests ────────────────────────────────────────────────────────────
+
     #[test]
-    fn for_blocks_not_supported() {
+    fn for_empty_array_emits_block_removal() {
         let ast = vec![Node::For(crate::syntax::ast::ForNode {
             item_name: "item".to_string(),
             iterable: Expression::Path(Path::field("items")),
             body: vec![],
-            span: Span::new("test", 0, 10),
+            span: Span::new("test", 0, 30),
+        })];
+        let ctx = Context::from_json(json!({"items": []}));
+        let opts = TemplateOptions::default();
+
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
+
+        // Empty array → whole block removed.
+        assert_eq!(plan.block_removals().len(), 1);
+        assert_eq!(plan.loop_expansions().len(), 0);
+    }
+
+    #[test]
+    fn for_missing_iterable_emits_removal() {
+        let ast = vec![Node::For(crate::syntax::ast::ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("missing")),
+            body: vec![],
+            span: Span::new("test", 0, 30),
         })];
         let ctx = Context::from_json(json!({}));
         let opts = TemplateOptions::default();
 
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
+
+        // Missing → treated as empty → block removal.
+        assert_eq!(plan.block_removals().len(), 1);
+        assert_eq!(plan.loop_expansions().len(), 0);
+    }
+
+    #[test]
+    fn for_non_array_returns_error() {
+        let ast = vec![Node::For(crate::syntax::ast::ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("name")),
+            body: vec![],
+            span: Span::new("test", 0, 30),
+        })];
+        let ctx = Context::from_json(json!({"name": "Ada"}));
+        let opts = TemplateOptions::default();
+
         let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane());
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn for_produces_loop_expansion_per_element() {
+        let body_var = make_var_node("item.name", 15, 28);
+        let ast = vec![Node::For(crate::syntax::ast::ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("items")),
+            body: vec![body_var],
+            span: Span::new("test", 0, 40),
+        })];
+        let ctx = Context::from_json(json!({
+            "items": [{"name": "Keyboard"}, {"name": "Mouse"}]
+        }));
+        let opts = TemplateOptions::default();
+
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
+
+        let expansions = plan.loop_expansions();
+        assert_eq!(expansions.len(), 1);
+        assert_eq!(expansions[0].iterations.len(), 2);
+        assert_eq!(expansions[0].iterations[0].item_name, "item");
+        assert_eq!(
+            expansions[0].iterations[0].item_value,
+            json!({"name": "Keyboard"})
+        );
+        assert_eq!(
+            expansions[0].iterations[1].item_value,
+            json!({"name": "Mouse"})
+        );
+    }
+
+    #[test]
+    fn for_null_iterable_treated_as_empty() {
+        let ast = vec![Node::For(crate::syntax::ast::ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("items")),
+            body: vec![],
+            span: Span::new("test", 0, 30),
+        })];
+        let ctx = Context::from_json(json!({"items": null}));
+        let opts = TemplateOptions::default();
+
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
+
+        assert_eq!(plan.block_removals().len(), 1);
+        assert_eq!(plan.loop_expansions().len(), 0);
+    }
+
+    // ── EvalScope tests ──────────────────────────────────────────────────────
+
+    #[test]
+    fn scope_resolves_outer_context() {
+        let ctx = Context::from_json(json!({"name": "Ada"}));
+        let scope = EvalScope::new(&ctx);
+        let path = Path::field("name");
+        let val = scope.resolve_path(&path).unwrap();
+        assert_eq!(val, Some(&json!("Ada")));
+    }
+
+    #[test]
+    fn scope_resolves_loop_item_by_name() {
+        let ctx = Context::from_json(json!({}));
+        let item = json!({"label": "Rust"});
+        let scope = EvalScope::for_item(&ctx, "tag", &item);
+
+        let path = Path::new(vec![
+            PathSegment::Field("tag".to_string()),
+            PathSegment::Field("label".to_string()),
+        ]);
+        let val = scope.resolve_path(&path).unwrap();
+        assert_eq!(val, Some(&json!("Rust")));
+    }
+
+    #[test]
+    fn scope_resolves_current_item() {
+        let ctx = Context::from_json(json!({}));
+        let item = json!("hello");
+        let scope = EvalScope::for_item(&ctx, "x", &item);
+
+        let path = Path::current();
+        let val = scope.resolve_path(&path).unwrap();
+        assert_eq!(val, Some(&json!("hello")));
+    }
+
+    #[test]
+    fn scope_current_outside_loop_errors() {
+        let ctx = Context::from_json(json!({}));
+        let scope = EvalScope::new(&ctx);
+        let path = Path::current();
+        assert!(scope.resolve_path(&path).is_err());
+    }
+
+    #[test]
+    fn scope_item_name_falls_through_to_outer_for_unmatched_field() {
+        let ctx = Context::from_json(json!({"name": "outer"}));
+        let item = json!({"x": 1});
+        let scope = EvalScope::for_item(&ctx, "item", &item);
+
+        let path = Path::field("name");
+        let val = scope.resolve_path(&path).unwrap();
+        assert_eq!(val, Some(&json!("outer")));
     }
 }

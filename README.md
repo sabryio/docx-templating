@@ -2,9 +2,9 @@
 
 A Rust library for generating Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops.
 
-## ⚠️ Status: Under Active Development
+## Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 6 complete — Multi-Paragraph Conditionals)
+**Current Version:** 0.0.1 (Phase 7 complete — Paragraph Loops)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -15,22 +15,25 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 2:** XML Text Normalization
 - ✅ **Phase 3:** Template Syntax Parser
 - ✅ **Phase 4:** Context and Data Lookup
-- ✅ **Phase 5:** Inline Variable Replacement → **v0.1.0 MVP**
-- ✅ **Phase 6:** Conditionals → **v0.2.0**
-- ⬜ **Phase 7:** Paragraph Loops (v0.3.0)
-- ⬜ **Phase 8:** Table Loops and Nested Blocks (v0.4.0)
+- ✅ **Phase 5:** Inline Variable Replacement
+- ✅ **Phase 6:** Conditionals
+- ✅ **Phase 7:** Paragraph Loops
+- ⬜ **Phase 8:** Table Loops and Nested Blocks
+- ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
 
 ## Features
 
-- **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item)
+- **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
+- **Loops:** `{% for item in items %} ... {% endfor %}`
+- **Multi-paragraph blocks:** Tag lines on their own paragraphs (as Word naturally produces) — tag lines are deleted cleanly with no empty lines left behind
 - **Safe XML escaping:** All user text automatically escaped
-- **Split placeholder handling:** Works even when placeholders span multiple XML runs
-- **Flexible context:** Accepts any `serde::Serialize` type
+- **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
+- **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
 
 ## Planned Features
 
-- **Loops:** `{% for item in items %} ... {% endfor %}`
+- **Table loops:** `{% for item in items %}` inside a table row duplicates the row
 - **Multi-part processing:** Headers, footers, footnotes
 
 ## Usage
@@ -39,23 +42,31 @@ This library is in early development. The API is not yet stable and features are
 use docx_templater::Template;
 use serde_json::json;
 
-let data = json!({
-    "user": {
-        "name": "Ada Lovelace"
-    }
-});
-
 let output = Template::from_path("template.docx")?
-    .render(data)?;
+    .render(json!({
+        "user": { "name": "Ada Lovelace" },
+        "items": [
+            { "name": "Keyboard", "qty": 1 },
+            { "name": "Mouse",    "qty": 2 }
+        ]
+    }))?;
 
 output.write_to_file("output.docx")?;
 ```
 
+### Variables
+
+```
+Hello {{user.name}}!
+Invoice #{{invoice.number}}
+First tag: {{tags.0}}
+```
+
 ### Conditionals
 
-Template files can use `{% if %}` blocks. The block tags are removed from the output; only the chosen branch content remains.
+Block tags are removed from the output; only the chosen branch content remains.
 
-**Inline** (tags and content in the same paragraph):
+**Inline** (tag and content in the same paragraph):
 
 ```
 {% if user.active %}Welcome back, {{user.name}}!{% endif %}
@@ -63,7 +74,7 @@ Template files can use `{% if %}` blocks. The block tags are removed from the ou
 {% if not user.active %}Your account is inactive.{% endif %}
 ```
 
-**Multi-paragraph** (each tag on its own paragraph, as Word naturally produces):
+**Multi-paragraph** (each tag on its own line, as Word naturally produces):
 
 ```
 {% if user.active %}
@@ -75,6 +86,32 @@ Welcome back, {{user.name}}!
 
 When the condition is true, the tag paragraphs are removed and the body paragraph is kept with variables substituted. When false, all paragraphs in the block are removed — no empty lines are left behind.
 
+### Loops
+
+Iterate over an array of objects or primitives. Tag paragraphs are removed; the body paragraph is duplicated once per element.
+
+**Object array:**
+
+```
+{% for item in items %}
+
+{{item.name}} — qty {{item.qty}}
+
+{% endfor %}
+```
+
+**Primitive array** (use `{{.}}` for the current element):
+
+```
+{% for tag in tags %}
+
+{{.}}
+
+{% endfor %}
+```
+
+An empty or missing array removes all loop paragraphs without error. A non-array value returns `RenderError::ExpectedIterable`.
+
 ### Missing Value Policy
 
 Control what happens when a variable path is not found in the context:
@@ -83,11 +120,14 @@ Control what happens when a variable path is not found in the context:
 use docx_templater::{Template, TemplateOptions, MissingValuePolicy};
 
 let template = Template::from_path("template.docx")?
-    .with_options(TemplateOptions::default()
-        .missing_value_policy(MissingValuePolicy::Empty)); // or Error (default), KeepPlaceholder
+    .with_options(
+        TemplateOptions::default()
+            .missing_value_policy(MissingValuePolicy::Empty)
+            // also: MissingValuePolicy::Error (default), MissingValuePolicy::KeepPlaceholder
+    );
 ```
 
-## What's Built So Far
+## What's Built
 
 ### Phase 1 — Package Foundation
 
@@ -96,76 +136,69 @@ let template = Template::from_path("template.docx")?
 - In-memory package source (`InMemoryPackageSource`) for testing
 - DOCX structural validation (required parts: `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`)
 - Path traversal protection on all ZIP entry names
-- Decompression bomb guard
 
 ### Phase 2 — XML Text Normalization
 
-- `TextPlane` abstraction: reconstructs logical text from fragmented `<w:t>` nodes
-- Handles split placeholders — `{{user.` and `name}}` across separate runs are stitched into `{{user.name}}`
-- `XmlNodeId` mapping: character offsets back to source XML nodes (paragraph-scoped)
-- `apply_replacements()`: two-pass event-replay rewriter that substitutes text in `<w:t>` nodes while preserving all surrounding XML structure and formatting
-- `xml:space="preserve"` applied automatically when replacement text has leading/trailing whitespace
-- Full XML escaping on all user-supplied text (`<`, `>`, `&`, `"`, `'`)
-- XML entity decoding (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`) via `Event::GeneralRef` handling
-- Malformed XML detection (unclosed elements)
+- `TextPlane`: reconstructs logical text from fragmented `<w:t>` nodes
+- Handles split placeholders — `{{user.` and `name}}` across separate runs stitched into `{{user.name}}`
+- `XmlNodeId` mapping: character offsets back to source XML nodes
+- `apply_replacements()`: event-replay rewriter that substitutes text in `<w:t>` nodes while preserving all surrounding XML and formatting
+- `xml:space="preserve"` applied automatically for leading/trailing whitespace
+- Full XML escaping on all user-supplied text
 
 ### Phase 3 — Template Syntax Parser
 
-- AST types: `Node` (Text, Variable, If, For, Comment), `Expression` (Path, Not), `Path`, `PathSegment`
-- `Span` type for source location tracking
-- Single-pass winnow 1.0.4 parser (no separate lexer)
-- Variable parsing: `{{name}}`, `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item)
-- Path expressions with field and index segments
-- `not` expression support: `{{not active}}`
-- Conditional blocks: `{% if condition %}...{% endif %}` with optional `{% else %}`
+- AST types: `Node` (Text, Variable, If, For, Comment), `Expression` (Path, Not)
+- winnow-based single-pass parser with `LocatingSlice` for correct source spans
+- Variable paths: `{{name}}`, `{{user.name}}`, `{{items.0}}`, `{{.}}`
+- Conditional blocks with optional `{% else %}`; `not` expression support
 - Loop blocks: `{% for item in items %}...{% endfor %}`
-- Comment nodes: `{# comment text #}`
-- Nested block support (loops inside conditionals, etc.)
-- Syntax error reporting with spans
-- Snapshot testing with `insta` for AST verification (12 snapshots)
-- Parser completely DOCX-independent (testable with plain strings)
+- Comment nodes: `{# comment #}`
+- Nested blocks, syntax errors with spans, insta snapshot tests
 
 ### Phase 4 — Context and Data Lookup
 
-- `Context` struct wrapping `serde_json::Value` with `from_json()` and `from_serialize()` constructors
-- Path resolution: `context.resolve(&path)` traversing dot-notation and array-index paths
-- Truthiness evaluation: `is_truthy()` per BR-020/BR-021 (falsy: `null`, `false`, `0`, `""`, `[]`, `{}`)
-- Value-to-string conversion: `value_to_string()` for template insertion (rejects null/array/object)
-- `TemplateOptions` with configurable `MissingValuePolicy` (Error / Empty / KeepPlaceholder)
+- `Context` wraps `serde_json::Value`; accepts `from_json()` or `from_serialize()`
+- Path resolution through dot-notation and array-index segments
+- Truthiness per spec: falsy values are `null`, `false`, `0`, `""`, `[]`, `{}`
+- `TemplateOptions` with configurable `MissingValuePolicy`
 
 ### Phase 5 — Inline Variable Replacement (MVP)
 
-- `Template<S: PackageSource>` with `from_path()`, `from_reader()`, `from_bytes()` constructors
-- Parse-once at load time: AST parsed during construction, validated before first render
-- `template.render(context)` → `RenderedDocument` (complete DOCX in memory)
+- `Template<S: PackageSource>` with `from_path()`, `from_reader()`, `from_bytes()`
+- Parse-once at load time; AST validated before first render
+- `template.render(context)` → `RenderedDocument`
 - `RenderedDocument::write_to_file()`, `as_bytes()`, `into_bytes()`
-- Offset-based `RenderPlan` keeps engine layer independent of XML/DOCX details
-- Split-placeholder support: `{{user.` across multiple `<w:t>` nodes stitched correctly
-- All replacement text XML-escaped automatically
-- Bug fixed: winnow parser now uses `LocatingSlice` for correct forward-counting spans
+- Offset-based `RenderPlan` keeps the engine layer independent of XML details
 
 ### Phase 6 — Conditionals and Multi-Paragraph Conditionals
 
-- `{% if condition %}...{% endif %}` block evaluation with truthiness checking
-- `{% if condition %}...{% else %}...{% endif %}` with else branches
-- Nested conditionals: conditionals inside other conditionals work correctly
-- Variables inside conditionals: `{% if show %}{{name}}{% endif %}` evaluates both operations correctly
-- `not` expression support: `{% if not active %}` inverts truthiness
-- Template syntax removal: only the taken branch content appears in output (template tags removed)
-- **Multi-paragraph conditionals**: `{% if %}` and `{% endif %}` on separate `<w:p>` elements — entire tag paragraphs removed, body paragraphs kept or deleted cleanly (no empty lines)
-- `ParagraphBoundary` metadata on `TextPlane`: records `(index, text_start, text_end)` per `<w:p>`
-- `TextPlane::paragraphs_in_range()`: query method returns indices of fully-covered paragraphs
-- `RenderOperation::ParagraphRemoval`: new variant for whole-element `<w:p>` deletion
-- `remove_paragraphs()`: streaming XML pass that deletes paragraphs by index with nested-depth tracking
-- Offset adjustment unified: paragraph-removal text shifts and block-removal text shifts combined before recalculating variable positions
-- `Node::span()` helper added to AST for unified offset access across node types
-- `RenderOperation` enum: unified representation for `TextReplacement`, `BlockRemoval`, and `ParagraphRemoval`
-- Render layer structure: `inline.rs` (variable substitution), `block.rs` (block + paragraph removal), `part_renderer.rs` (orchestration with three-step pipeline)
-- Technical debt documented: multi-pass text-plane extraction noted for future single-pass optimisation (post-Phase 7)
+- `{% if %}...{% endif %}` evaluation with truthiness checking
+- `{% else %}` branches; `not` expressions; nested conditionals
+- Variables inside conditionals evaluated correctly
+- **Multi-paragraph**: tag paragraphs on their own `<w:p>` elements are deleted entirely — no blank lines
+- `ParagraphBoundary` metadata on `TextPlane`; `paragraphs_in_range()` query
+- `RenderOperation::ParagraphRemoval`: streaming XML pass deletes `<w:p>` by index with nested-depth tracking
+- Unified offset adjustment: paragraph and block removals combined before variable offset recalculation
+
+### Phase 7 — Paragraph Loops
+
+- `{% for item in items %}...{% endfor %}` iteration over paragraph-level body paragraphs
+- Object arrays: `{{item.field}}` resolves in per-iteration scope
+- Primitive arrays: `{{.}}` resolves to the current element
+- Empty / missing / null array: all loop paragraphs removed, no error
+- Non-array value: returns `RenderError::ExpectedIterable`
+- Multiple variables in the same body paragraph work correctly
+- Surrounding paragraphs (header / footer) preserved in document order
+- `EvalScope`: per-iteration scope that checks the loop item name before the outer context; `PathSegment::Current` resolves directly to the loop value
+- `shift_ast_spans()`: normalises body AST spans to fragment-relative offsets
+- `RenderOperation::LoopExpansion`: expands before the existing conditional/substitution pipeline
+- `extract_paragraphs_xml()` / `insert_paragraphs()`: streaming XML primitives for body cloning
+- Bug fixed in `inline.rs`: multiple replacements targeting the same `<w:t>` node now applied correctly (reverse-offset order against original text)
 
 ## Architecture
 
-The library is organized into four layers:
+Four-layer separation of concerns:
 
 1. **Public API** — `Template`, `Context`, `RenderedDocument`
 2. **Templating Layer** — Syntax parsing, AST, expression evaluation
@@ -178,49 +211,51 @@ The library is organized into four layers:
 src/
 ├── lib.rs                 # Public re-exports, crate docs
 ├── error.rs               # Top-level error types
-├── options.rs             # TemplateOptions, MissingValuePolicy (Phase 5 ✅)
-├── rendered.rs            # RenderedDocument output wrapper (Phase 5 ✅)
-├── template.rs            # Template<S> orchestration, loading, render() (Phase 5 ✅)
-├── context.rs             # Context and path resolution (Phase 4 ✅)
-├── package/               # ZIP/OPC package handling (Phase 1 ✅)
+├── options.rs             # TemplateOptions, MissingValuePolicy
+├── rendered.rs            # RenderedDocument output wrapper
+├── template.rs            # Template<S> orchestration and render()
+├── context.rs             # Context and path resolution
+├── package/               # ZIP/OPC package handling
 │   ├── source.rs          # PackageSource trait
 │   ├── writer.rs          # PackageWriter trait
 │   ├── zip_source.rs      # ZipPackageSource
 │   ├── zip_writer.rs      # ZipPackageWriter
 │   ├── memory_source.rs   # InMemoryPackageSource
 │   └── validation.rs      # Path traversal guards
-├── docx/                  # DOCX-specific knowledge (Phase 1 ✅)
+├── docx/                  # DOCX-specific knowledge
 │   ├── parts.rs           # Part name constants and matchers
 │   └── validate.rs        # Structural validation
-├── xml/                   # XML processing (Phase 2 ✅)
+├── xml/                   # XML processing
 │   ├── names.rs           # Word XML namespace constants
 │   ├── escape.rs          # XML escaping utilities
-│   ├── text_plane.rs      # TextPlane, TextFragment, XmlNodeId, ParagraphBoundary
-│   ├── rewriter.rs        # apply_replacements() two-pass rewriter
-│   └── normalize.rs       # Whitespace normalization (Phase 6+ stub)
-├── syntax/                # Template syntax parser (Phase 3 ✅)
+│   ├── text_plane.rs      # TextPlane, TextFragment, ParagraphBoundary
+│   ├── rewriter.rs        # apply_replacements() event-replay rewriter
+│   └── normalize.rs       # Whitespace normalization stub
+├── syntax/                # Template syntax parser
 │   ├── ast.rs             # AST node definitions
 │   ├── span.rs            # Source location tracking
-│   ├── parser.rs          # winnow 1.0.4 parser (LocatingSlice for correct spans)
-│   └── snapshots/         # insta snapshot tests (12 snapshots)
-├── engine/                # Template evaluation (Phases 4-6 ✅)
+│   ├── parser.rs          # winnow parser
+│   └── snapshots/         # insta snapshot tests
+├── engine/                # Template evaluation
 │   ├── path.rs            # Path resolution through JSON
 │   ├── truthiness.rs      # Boolean coercion for conditionals
 │   ├── conversion.rs      # Value-to-string formatting
-│   ├── evaluator.rs       # AST → RenderPlan evaluation (conditionals + variables)
-│   └── plan.rs            # RenderPlan, RenderOperation (TextReplacement, BlockRemoval, ParagraphRemoval)
-└── render/                # XML mutation (Phases 5-6 ✅)
+│   ├── evaluator.rs       # AST → RenderPlan (EvalScope, shift_ast_spans)
+│   └── plan.rs            # RenderPlan, RenderOperation (TextReplacement,
+│                          #   BlockRemoval, ParagraphRemoval, LoopExpansion)
+└── render/                # XML mutation
     ├── inline.rs          # apply_text_replacements() variable substitution
-    ├── block.rs           # remove_paragraph_blocks() tag erasure; remove_paragraphs() element deletion
-    └── part_renderer.rs   # render_part() three-step pipeline + unified offset adjustment
+    ├── block.rs           # remove_paragraph_blocks(), remove_paragraphs(),
+    │                      #   extract_paragraphs_xml(), insert_paragraphs()
+    ├── loop_renderer.rs   # apply_loop_expansions() per-iteration rendering
+    └── part_renderer.rs   # render_part() four-step pipeline
 ```
 
 ## Development
 
 ### Prerequisites
 
-- Rust 2021 edition or later
-- Cargo
+Rust 2021 edition or later.
 
 ### Building
 
@@ -237,14 +272,9 @@ cargo test --all-features
 ### Quality Checks
 
 ```bash
-# Format
-cargo fmt
-
-# Lint (warnings are errors)
+cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-
-# Documentation
-cargo doc --no-deps --open
+cargo doc --no-deps
 ```
 
 ## Documentation
