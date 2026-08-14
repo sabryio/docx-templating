@@ -20,23 +20,27 @@ pub use plan::{
 #[non_exhaustive]
 pub enum RenderError {
     /// Value is missing for a placeholder.
-    #[error("missing value for placeholder: {path}")]
+    #[error("missing value for placeholder '{path}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     MissingValue {
         /// Path that could not be resolved.
         path: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
     },
 
     /// Expected an iterable value but found something else.
-    #[error("expected iterable value at {path}, found {actual}")]
+    #[error("expected iterable value at '{path}', found {actual}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     ExpectedIterable {
         /// Path to the value.
         path: String,
         /// Actual value kind found.
         actual: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
     },
 
     /// Type mismatch during path resolution.
-    #[error("type mismatch at path '{path}': expected {expected}, found {actual}")]
+    #[error("type mismatch at path '{path}': expected {expected}, found {actual}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     TypeMismatch {
         /// Path being resolved.
         path: String,
@@ -44,6 +48,8 @@ pub enum RenderError {
         expected: &'static str,
         /// Actual type found.
         actual: &'static str,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
     },
 
     /// Current item (`.`) used outside loop context.
@@ -58,9 +64,11 @@ pub enum RenderError {
     },
 
     /// Block placement is not supported in DOCX structure.
-    #[error("unsupported block placement: {message}")]
+    #[error("unsupported block placement: {message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     UnsupportedBlockPlacement {
         /// Description of why placement is unsupported.
         message: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
     },
 }

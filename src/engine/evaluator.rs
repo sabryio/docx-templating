@@ -142,7 +142,8 @@ fn evaluate_node(
     match node {
         Node::Text(_) | Node::Comment(_) => Ok(()),
         Node::Variable(var_node) => {
-            let replacement = evaluate_variable(&var_node.expression, scope, options)?;
+            let replacement =
+                evaluate_variable(&var_node.expression, scope, options, &plan.part_name)?;
             plan.add_replacement(TextReplacement::new(
                 var_node.span.start,
                 var_node.span.end,
@@ -163,6 +164,7 @@ fn evaluate_variable(
     expression: &Expression,
     scope: &EvalScope<'_>,
     options: &TemplateOptions,
+    plan_part_name: &str,
 ) -> crate::Result<String> {
     let path = extract_path(expression)?;
     let value = scope.resolve_path(path)?;
@@ -172,6 +174,7 @@ fn evaluate_variable(
         None => match options.missing_value_policy {
             MissingValuePolicy::Error => Err(RenderError::MissingValue {
                 path: format_path(path),
+                part: Some(plan_part_name.to_owned()),
             }
             .into()),
             MissingValuePolicy::Empty => Ok(String::new()),
@@ -243,6 +246,7 @@ fn evaluate_for_node(
             return Err(RenderError::ExpectedIterable {
                 path: format_path(iterable_path),
                 actual: type_name(other).to_string(),
+                part: Some(plan.part_name.clone()),
             }
             .into());
         }
@@ -590,6 +594,7 @@ fn extract_path(expression: &Expression) -> crate::Result<&Path> {
         Expression::Path(path) => Ok(path),
         Expression::Not(_) => Err(RenderError::UnsupportedBlockPlacement {
             message: "'not' expressions not supported in variable context".to_string(),
+            part: None,
         }
         .into()),
     }
@@ -773,6 +778,52 @@ mod tests {
 
         let replacements = plan.text_replacements();
         assert_eq!(replacements[0].replacement, "{{missing}}");
+    }
+
+    #[test]
+    fn missing_value_error_contains_part_name() {
+        let ast = vec![make_var_node("missing", 0, 11)];
+        let ctx = Context::from_json(json!({}));
+        let opts = TemplateOptions::default();
+
+        let err =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("word/document.xml"),
+            "error message should contain part name, got: {msg}"
+        );
+        assert!(
+            msg.contains("missing"),
+            "error message should contain the path, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn expected_iterable_error_contains_part_name() {
+        use crate::syntax::ast::ForNode;
+        use crate::syntax::Span;
+        let for_node = Node::For(ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("notanarray")),
+            body: vec![],
+            span: Span::new("test", 0, 40),
+        });
+        let ast = vec![for_node];
+        let ctx = Context::from_json(json!({ "notanarray": {"key": "value"} }));
+        let opts = TemplateOptions::default();
+
+        let err =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("word/document.xml"),
+            "error message should contain part name, got: {msg}"
+        );
+        assert!(
+            msg.contains("notanarray"),
+            "error message should contain the path, got: {msg}"
+        );
     }
 
     #[test]

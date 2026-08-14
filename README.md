@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 8 complete — Table-Row Loops and Nested Blocks; Phase 10 hardening in progress)
+**Current Version:** 0.8.0 (Phase 10 complete — Hardening and Performance)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -19,7 +19,7 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
 - ✅ **Phase 8:** Table Loops and Nested Blocks
-- ✅ **Phase 10 (hardening):** Bug fixes, `LineBreakPolicy`, `preserve_whitespace`, decompression-bomb guard, panic-free library code, parser hardening
+- ✅ **Phase 10 (hardening):** Decompression-bomb guard, panic-free library code, parser hardening, enriched error context, raw-copy optimization, `LineBreakPolicy`, `preserve_whitespace`, proptest coverage
 - ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
 
 ## Features
@@ -35,6 +35,8 @@ This library is in early development. The API is not yet stable and features are
 - **Whitespace preservation:** `preserve_whitespace` option (default `true`) controls whether `xml:space="preserve"` is added to replacement `<w:t>` elements with leading/trailing spaces; set to `false` to let Word normalise edge whitespace itself
 - **Safe XML escaping:** All user text automatically escaped
 - **Decompression-bomb protection:** ZIP entries with declared uncompressed size > 100 MiB are rejected before decompression begins (`PackageError::EntrySizeExceeded`)
+- **Actionable error context:** `RenderError` variants include the DOCX part name (e.g. `word/document.xml`) so errors pinpoint exactly where template evaluation failed
+- **Raw-copy passthrough:** unchanged ZIP parts are copied verbatim without decompress/recompress when the source exposes its raw archive bytes — transparent to all callers
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
 
@@ -315,6 +317,9 @@ let template = Template::from_path("template.docx")?
 - **Parser hardening** in `src/syntax/parser.rs`:
   - `digit1.map(|s| s.parse().unwrap())` → `dec_uint.map(PathSegment::Index)` — integer overflow now fails the parse cleanly; `dec_uint` from `winnow::ascii` is the idiomatic combinator for this
   - `nth(1).unwrap()` → `nth(1).map_or(false, |c| c.is_alphanumeric() || c == '_')` — also fixes a latent bug where `._field` was misidentified as the current-item `.` accessor
+- **Enriched error context:** `RenderError::MissingValue`, `ExpectedIterable`, `TypeMismatch`, and `UnsupportedBlockPlacement` each gain a `part: Option<String>` field threaded through from `evaluate_to_plan`; error messages now include the DOCX part name when available (e.g. `missing value for placeholder 'name' in word/document.xml`)
+- **Raw-copy optimization:** `PackageSource::raw_archive_bytes()` default trait method returns `None`; `ZipPackageSource` overrides to return `Some(&self.data)`; `ZipPackageWriter::copy_part` attempts `ZipWriter::raw_copy_file` when raw bytes are available, silently falling back to decompress + recompress — no API changes, no breakage for `InMemoryPackageSource`
+- **Property-based fuzz coverage** (`tests/property_tests.rs`, 6 proptest cases): parser, XML text-plane, ZIP loader, and path resolver all verified to never panic on arbitrary inputs (100+ cases each)
 
 ## Architecture
 

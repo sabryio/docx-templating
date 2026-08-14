@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "docx-templater"
-version = "0.0.1"
+version = "0.8.0"
 dependencies = [
  "insta",
  "proptest",

@@ -105,6 +105,10 @@ impl PackageSource for ZipPackageSource {
     fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>> {
         self.read_part_with_limit(name, MAX_ENTRY_BYTES)
     }
+
+    fn raw_archive_bytes(&self) -> Option<&[u8]> {
+        Some(&self.data)
+    }
 }
 
 impl ZipPackageSource {

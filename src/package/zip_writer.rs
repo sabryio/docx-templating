@@ -1,9 +1,9 @@
 //! ZIP-backed `PackageWriter` implementation.
 
-use std::io::{Seek, Write};
+use std::io::{Cursor, Seek, Write};
 
 use zip::write::SimpleFileOptions;
-use zip::ZipWriter;
+use zip::{ZipArchive, ZipWriter};
 
 use crate::package::validation::validate_part_name;
 use crate::package::{PackageError, PackageSource, PackageWriter};
@@ -72,6 +72,22 @@ impl<W: Write + Seek> PackageWriter for ZipPackageWriter<W> {
 
     fn copy_part(&mut self, source: &dyn PackageSource, name: &str) -> Result<()> {
         validate_part_name(name)?;
+
+        // Fast path: if the source exposes its raw ZIP bytes, copy the entry
+        // verbatim without decompressing and recompressing it.
+        if let Some(raw) = source.raw_archive_bytes() {
+            let cursor = Cursor::new(raw);
+            if let Ok(mut archive) = ZipArchive::new(cursor) {
+                if let Ok(zip_file) = archive.by_name(name) {
+                    if self.zip.raw_copy_file(zip_file).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            // Raw copy failed — fall through to the safe path below.
+        }
+
+        // Safe fallback: decompress then recompress.
         let data = source
             .read_part(name)?
             .ok_or_else(|| PackageError::MissingRequiredPart(name.to_owned()))?;
@@ -144,9 +160,41 @@ mod tests {
         w.write_part("word/document.xml", b"<body/>").unwrap();
         let cursor = w.finish_into_inner().unwrap();
 
-        // Re-open as ZipPackageSource — proves round-trip validity
         let src = crate::package::ZipPackageSource::from_bytes(cursor.into_inner()).unwrap();
         let names = src.part_names().unwrap();
         assert_eq!(names.len(), 3);
+    }
+
+    #[test]
+    fn raw_copy_produces_identical_content() {
+        // Build a source ZIP with known content.
+        let mut src_writer = in_memory_writer();
+        src_writer
+            .write_part("[Content_Types].xml", b"<ct/>")
+            .unwrap();
+        src_writer.write_part("_rels/.rels", b"<rels/>").unwrap();
+        src_writer
+            .write_part("word/document.xml", b"<doc/>")
+            .unwrap();
+        let src_bytes = src_writer.finish_into_inner().unwrap().into_inner();
+        let src = crate::package::ZipPackageSource::from_bytes(src_bytes).unwrap();
+
+        // Copy all parts via copy_part (raw path for ZipPackageSource).
+        let mut dst_writer = in_memory_writer();
+        for name in src.part_names().unwrap() {
+            dst_writer.copy_part(&src, &name).unwrap();
+        }
+        let dst_bytes = dst_writer.finish_into_inner().unwrap().into_inner();
+        let dst = crate::package::ZipPackageSource::from_bytes(dst_bytes).unwrap();
+
+        // Every part must round-trip bit-for-bit.
+        for name in src.part_names().unwrap() {
+            let original = src.read_part(&name).unwrap().unwrap();
+            let copied = dst.read_part(&name).unwrap().unwrap();
+            assert_eq!(
+                original, copied,
+                "part {name} content changed after raw copy"
+            );
+        }
     }
 }

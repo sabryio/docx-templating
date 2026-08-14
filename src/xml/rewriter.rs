@@ -30,7 +30,7 @@ use std::collections::HashMap;
 ///
 /// When `policy` is [`LineBreakPolicy::InsertWordBreak`] and a replacement
 /// contains `\n`, the text is split across multiple `<w:t>` + `<w:br/>` pairs
-/// within the same run. Under [`LineBreakPolicy::SplitParagraph`] the caller
+/// within the same run. Under `LineBreakPolicy::SplitParagraph` the caller
 /// (`inline.rs`) handles paragraph splitting before this function is called, so
 /// by the time a replacement reaches here it contains no newlines.
 ///

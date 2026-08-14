@@ -1,6 +1,6 @@
 //! Paragraph splitting for multi-line variable replacements.
 //!
-//! When [`LineBreakPolicy::SplitParagraph`] is active and a resolved value
+//! When `LineBreakPolicy::SplitParagraph` is active and a resolved value
 //! contains `\n`, the placeholder's containing `<w:p>` must be split into N
 //! separate paragraphs — one per line segment — each inheriting the original
 //! paragraph's `<w:pPr>` and the original run's `<w:rPr>`.

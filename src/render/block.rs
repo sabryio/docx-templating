@@ -445,6 +445,7 @@ pub(crate) fn remove_paragraph_blocks(
                         end,
                         result_text.len()
                     ),
+                    part: None,
                 },
             ));
         }

@@ -28,6 +28,7 @@ pub(crate) fn resolve_path<'a>(root: &'a Value, path: &Path) -> crate::Result<Op
                         expected: "object",
                         actual: type_name(current),
                         path: path_to_string(path),
+                        part: None,
                     }
                     .into());
                 }
@@ -42,6 +43,7 @@ pub(crate) fn resolve_path<'a>(root: &'a Value, path: &Path) -> crate::Result<Op
                         expected: "array",
                         actual: type_name(current),
                         path: path_to_string(path),
+                        part: None,
                     }
                     .into());
                 }

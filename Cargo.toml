@@ -1,6 +1,6 @@
 [package]
 name = "docx-templater"
-version = "0.0.1"
+version = "0.8.0"
 edition = "2021"
 authors = ["docx-templater contributors"]
 description = "Rust library for DOCX templating with variable replacement, conditionals, and loops"

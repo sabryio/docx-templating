@@ -29,4 +29,15 @@ pub trait PackageSource {
 
     /// Read the raw bytes of a part, or `None` if the part does not exist.
     fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>>;
+
+    /// Return the raw bytes of the underlying archive, if available.
+    ///
+    /// Returning `Some` allows [`ZipPackageWriter`] to copy parts verbatim
+    /// without decompressing and recompressing them. The default returns
+    /// `None`, which causes a safe fallback to decompress + recompress.
+    ///
+    /// [`ZipPackageWriter`]: crate::package::ZipPackageWriter
+    fn raw_archive_bytes(&self) -> Option<&[u8]> {
+        None
+    }
 }

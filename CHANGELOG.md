@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - Phase 10 Complete - 2026-08-14
+
+### Phase 10 Hardening — Raw-Copy Optimization (Complete)
+
+- ✅ **`PackageSource::raw_archive_bytes() -> Option<&[u8]>`** default method added to the trait (`src/package/source.rs`) — returns `None` by default; `ZipPackageSource` overrides to return `Some(&self.data)`
+- ✅ **`ZipPackageWriter::copy_part` fast path**: when `raw_archive_bytes()` is `Some`, the entry is transferred verbatim via `ZipWriter::raw_copy_file` — no decompression or recompression cycle
+- ✅ Silent fallback to decompress + recompress when raw copy fails — correctness is never traded for speed; `InMemoryPackageSource` and all other `PackageSource` implementors are unaffected
+- ✅ `PackageWriter` trait, `Template`, and all call sites unchanged — optimization is transparent
+- **Tests:** `raw_copy_produces_identical_content` (bit-for-bit equality), `finish_produces_valid_zip` restored; total **278 lib tests passing**
+
+### Phase 10 Hardening — Property-Based Fuzz Coverage (Complete)
+
+- ✅ **`tests/property_tests.rs`** — new integration test file using `proptest` v1.4
+- ✅ **Parser group** (T006): `parser_never_panics` — arbitrary printable strings with `{{`/`}}`/`{%`/`%}` noise never cause `parse_template` to unwind; `plain_text_always_parses` — strings with no delimiter chars always return `Ok`
+- ✅ **XML text-plane group** (T007): `text_plane_valid_xml_succeeds` — valid Word XML always parses; `text_plane_never_panics` — arbitrary bytes (0–1 KB) never cause `extract_text_plane` to unwind
+- ✅ **ZIP + path group** (T008): `zip_loader_never_panics` — arbitrary bytes (0–4 KB) never cause `ZipPackageSource::from_bytes` to unwind; `path_resolver_never_panics` — arbitrary JSON + dot-separated path strings never cause context construction or path parsing to unwind
+- **Tests:** 6 proptest cases, each running 100+ inputs; total suite **284 passing** (278 lib + 6 proptest)
+
 ### Phase 10 Hardening — Decompression Limit Guard (Complete)
 
 - ✅ **`PackageError::EntrySizeExceeded { name, size, limit }`** replaces the former `EntryTooLarge(String)` in `src/package/mod.rs` — new struct variant carries the entry name, its declared uncompressed size, and the active limit for actionable error messages
