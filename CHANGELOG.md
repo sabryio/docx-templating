@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase 10 Hardening — Panic-Free Library Code (Partial)
+
+- ✅ **`XmlError::NodeNotFound { node_id: usize }`** added to `src/xml/mod.rs` — new variant for the case where a replacement references a text node ID not present in the text plane (internal consistency guard)
+- ✅ **`src/render/inline.rs`** — sole non-test `.unwrap()` in library code replaced with `.ok_or(XmlError::NodeNotFound { node_id })?`; library code is now fully `unwrap()`-free
+- ✅ **`src/syntax/parser.rs`** — two panic risks eliminated:
+  - `digit1.map(|s| s.parse().unwrap())` → `dec_uint.map(PathSegment::Index)`: `dec_uint` is the idiomatic winnow combinator for decimal unsigned integers; overflow now fails the parse cleanly instead of panicking
+  - `input.chars().nth(1).unwrap()` → `input.chars().nth(1).map_or(false, |c| c.is_alphanumeric() || c == '_')`: also fixes a latent bug where a path segment starting with `_` after `.` (e.g. `._field`) would have been misidentified as the current-item `.` accessor
+  - Removed unused `digit1` import; added `dec_uint` from `winnow::ascii`
+
 ### `preserve_whitespace` Option (Complete)
 
 - ✅ `pub preserve_whitespace: bool` field added to `TemplateOptions` (default `true`)
