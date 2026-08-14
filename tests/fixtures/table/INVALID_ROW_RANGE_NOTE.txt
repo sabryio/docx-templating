@@ -1,0 +1,3 @@
+invalid-row-range is tested in-memory (no fixture file needed).
+The UnsupportedBlockPlacement error is produced when a for-block spans row
+boundaries in an ambiguous way. See integration test: table_invalid_row_range_returns_error.

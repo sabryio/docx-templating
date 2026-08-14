@@ -26,6 +26,15 @@ pub fn load_fixture_json(path: &str) -> serde_json::Value {
         .unwrap_or_else(|e| panic!("Failed to parse JSON fixture {}: {}", path, e))
 }
 
+/// Load a raw XML fixture from `tests/fixtures/<path>`.
+///
+/// Convenience wrapper around `load_fixture` that makes the intent clear at
+/// call sites dealing with XML fragment files in `tests/fixtures/xml/`.
+#[allow(dead_code)]
+pub fn load_xml_fixture(path: &str) -> Vec<u8> {
+    load_fixture(path)
+}
+
 /// Create a Template from an InMemoryPackageSource.
 #[allow(dead_code)]
 pub fn template_from_source(
@@ -38,21 +47,34 @@ pub fn template_from_source(
 ///
 /// # Panics
 ///
-/// Panics if the rendered document is not a valid ZIP or doesn't contain document.xml.
+/// Panics if the rendered document is not a valid ZIP or doesn't contain
+/// `word/document.xml`.
 #[allow(dead_code)]
 pub fn extract_document_xml(rendered: &docx_templater::RenderedDocument) -> String {
+    extract_part_xml(rendered, "word/document.xml")
+}
+
+/// Extract the content of any named part from a RenderedDocument ZIP.
+///
+/// Useful for testing multi-part renders (headers, footers) in Phase 9+.
+///
+/// # Panics
+///
+/// Panics if the rendered document is not a valid ZIP or the named part is
+/// absent.
+#[allow(dead_code)]
+pub fn extract_part_xml(rendered: &docx_templater::RenderedDocument, part: &str) -> String {
     use std::io::{Cursor, Read};
     use zip::ZipArchive;
 
     let cursor = Cursor::new(rendered.as_bytes());
     let mut archive = ZipArchive::new(cursor).expect("Failed to open rendered document as ZIP");
-    let mut doc_file = archive
-        .by_name("word/document.xml")
-        .expect("document.xml not found in rendered document");
+    let mut file = archive
+        .by_name(part)
+        .unwrap_or_else(|_| panic!("{} not found in rendered document", part));
 
     let mut content = String::new();
-    doc_file
-        .read_to_string(&mut content)
-        .expect("Failed to read document.xml");
+    file.read_to_string(&mut content)
+        .expect("Failed to read part");
     content
 }

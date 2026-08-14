@@ -21,3 +21,7 @@ winnow = "1.0.4"
 [dev-dependencies]
 proptest = "1.4"
 insta = "1.39"
+
+[[bin]]
+name = "gen-fixtures"
+path = "src/bin/gen_fixtures.rs"
