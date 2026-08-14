@@ -56,7 +56,8 @@ pub enum LineBreakPolicy {
 ///
 /// let options = TemplateOptions::default()
 ///     .missing_value_policy(MissingValuePolicy::Empty)
-///     .line_break_policy(LineBreakPolicy::SplitParagraph);
+///     .line_break_policy(LineBreakPolicy::SplitParagraph)
+///     .preserve_whitespace(false);
 /// ```
 #[derive(Debug, Clone)]
 pub struct TemplateOptions {
@@ -64,6 +65,14 @@ pub struct TemplateOptions {
     pub missing_value_policy: MissingValuePolicy,
     /// Policy for newline characters in resolved values.
     pub line_break_policy: LineBreakPolicy,
+    /// Whether to emit `xml:space="preserve"` on `<w:t>` elements whose
+    /// replacement text has leading or trailing whitespace.
+    ///
+    /// When `true` (the default) the rewriter adds the attribute automatically
+    /// so Word does not strip significant spaces from the rendered value.
+    /// Set to `false` to suppress the attribute entirely, letting Word apply
+    /// its own whitespace-normalisation rules.
+    pub preserve_whitespace: bool,
 }
 
 impl TemplateOptions {
@@ -78,6 +87,17 @@ impl TemplateOptions {
         self.line_break_policy = policy;
         self
     }
+
+    /// Set whether to preserve edge whitespace in replacement values.
+    ///
+    /// When `true` (the default) the rewriter emits `xml:space="preserve"` on
+    /// `<w:t>` elements whose replacement text starts or ends with whitespace,
+    /// preventing Word from stripping those spaces. Set to `false` to suppress
+    /// the attribute and let Word normalise whitespace itself.
+    pub fn preserve_whitespace(mut self, preserve: bool) -> Self {
+        self.preserve_whitespace = preserve;
+        self
+    }
 }
 
 impl Default for TemplateOptions {
@@ -85,6 +105,7 @@ impl Default for TemplateOptions {
         Self {
             missing_value_policy: MissingValuePolicy::Error,
             line_break_policy: LineBreakPolicy::default(),
+            preserve_whitespace: true,
         }
     }
 }
@@ -128,5 +149,22 @@ mod tests {
             .line_break_policy(LineBreakPolicy::SplitParagraph);
         assert_eq!(opts.missing_value_policy, MissingValuePolicy::Empty);
         assert_eq!(opts.line_break_policy, LineBreakPolicy::SplitParagraph);
+    }
+
+    #[test]
+    fn default_preserve_whitespace_is_true() {
+        assert!(TemplateOptions::default().preserve_whitespace);
+    }
+
+    #[test]
+    fn builder_sets_preserve_whitespace_false() {
+        let opts = TemplateOptions::default().preserve_whitespace(false);
+        assert!(!opts.preserve_whitespace);
+    }
+
+    #[test]
+    fn builder_preserve_whitespace_true_is_explicit_set() {
+        let opts = TemplateOptions::default().preserve_whitespace(true);
+        assert!(opts.preserve_whitespace);
     }
 }

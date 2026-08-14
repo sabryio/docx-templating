@@ -32,6 +32,7 @@ This library is in early development. The API is not yet stable and features are
 - **Conditional rows:** `{% if %}` aligned with a table row removes the row when false
 - **Nested blocks:** conditionals inside loop body cells, loops inside conditionals
 - **Line break policy:** control how `\n` in a value is rendered — `InsertWordBreak` (default, emits `<w:br/>`) or `SplitParagraph` (produces separate `<w:p>` elements inheriting original formatting)
+- **Whitespace preservation:** `preserve_whitespace` option (default `true`) controls whether `xml:space="preserve"` is added to replacement `<w:t>` elements with leading/trailing spaces; set to `false` to let Word normalise edge whitespace itself
 - **Safe XML escaping:** All user text automatically escaped
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
@@ -197,6 +198,25 @@ let options = TemplateOptions::default()
     .line_break_policy(LineBreakPolicy::SplitParagraph);
 ```
 
+### Whitespace Preservation
+
+By default the library emits `xml:space="preserve"` on any `<w:t>` element whose replacement value has leading or trailing spaces, preventing Word from silently stripping them. Set `preserve_whitespace(false)` to suppress this attribute and let Word apply its own normalisation:
+
+```rust
+use docx_templater::{Template, TemplateOptions};
+
+// Default: preserve edge whitespace in replacement values
+let template = Template::from_path("template.docx")?
+    .with_options(TemplateOptions::default()); // preserve_whitespace defaults to true
+
+// Opt out: let Word normalise whitespace
+let template = Template::from_path("template.docx")?
+    .with_options(
+        TemplateOptions::default()
+            .preserve_whitespace(false)
+    );
+```
+
 ## What's Built
 
 ### Phase 1 — Package Foundation
@@ -279,12 +299,13 @@ let options = TemplateOptions::default()
 - `apply_table_row_loop_expansions()` in `loop_renderer.rs`: per-iteration row fragment rendering
 - `render_part` Step 0 runs paragraph expansion then row expansion; Step 1 handles row removals before paragraph removals
 
-### Phase 10 Hardening — LineBreakPolicy and Bug Fixes
+### Phase 10 Hardening — LineBreakPolicy, preserve_whitespace, and Bug Fixes
 
 - **`LineBreakPolicy`** — controls how `\n` / `\r\n` in a resolved variable value is rendered:
   - `InsertWordBreak` (default): emits `<w:br w:type="textWrapping"/>` between segments within the same paragraph
   - `SplitParagraph`: replaces the containing `<w:p>` with N separate paragraphs, each inheriting `<w:pPr>` and `<w:rPr>` from the original
-- `TemplateOptions::line_break_policy()` builder method; `LineBreakPolicy` publicly exported from `lib.rs`
+- **`preserve_whitespace: bool`** (default `true`) — when `true`, `xml:space="preserve"` is added automatically to replacement `<w:t>` elements with leading or trailing whitespace; set to `false` to suppress the attribute and let Word normalise edge whitespace
+- `TemplateOptions::line_break_policy()` and `TemplateOptions::preserve_whitespace()` builder methods; both options publicly accessible via `TemplateOptions`
 - `paragraph_splitter.rs` — new module in `xml/`; `split_paragraph_at_newlines()` performs a single-pass scan to locate the target paragraph, capture its formatting bytes, and reconstruct N `<w:p>` elements
 - `rewriter.rs` extended: `emit_word_break_sequence()` handles the `InsertWordBreak` multi-segment path in-line during the existing event-replay rewriter pass
 - Bug fixed: `apply_one_expansion` previously used a fixed `iterations × body_paras` multiplier to compute the insert offset for template-paragraph removal — `SplitParagraph` can produce more paragraphs per iteration, so the multiplier was replaced with a real paragraph count from the rendered output
@@ -304,7 +325,8 @@ Four-layer separation of concerns:
 src/
 ├── lib.rs                 # Public re-exports, crate docs
 ├── error.rs               # Top-level error types
-├── options.rs             # TemplateOptions, MissingValuePolicy, LineBreakPolicy
+├── options.rs             # TemplateOptions, MissingValuePolicy, LineBreakPolicy,
+│                          #   preserve_whitespace
 ├── rendered.rs            # RenderedDocument output wrapper
 ├── template.rs            # Template<S> orchestration and render()
 ├── context.rs             # Context and path resolution

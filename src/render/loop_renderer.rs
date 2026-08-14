@@ -195,6 +195,7 @@ fn apply_one_expansion(
                 &adjusted_refs,
                 &updated_plane,
                 options.line_break_policy,
+                options.preserve_whitespace,
                 part_name,
             )?;
         }
@@ -641,6 +642,7 @@ fn apply_one_row_expansion(
                 &adjusted_refs,
                 &updated_plane,
                 options.line_break_policy,
+                options.preserve_whitespace,
                 part_name,
             )?;
         }

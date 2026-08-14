@@ -23,8 +23,10 @@ use std::collections::HashMap;
 /// XML to replace the content of corresponding `<w:t>` elements. All replacement
 /// text is XML-escaped automatically.
 ///
-/// If a replacement contains leading or trailing whitespace, the function sets
-/// `xml:space="preserve"` on the `<w:t>` element.
+/// When `preserve_whitespace` is `true` and a replacement contains leading or
+/// trailing whitespace, the function sets `xml:space="preserve"` on the `<w:t>`
+/// element so Word does not strip those spaces. When `false`, the attribute is
+/// never emitted and Word applies its own normalisation.
 ///
 /// When `policy` is [`LineBreakPolicy::InsertWordBreak`] and a replacement
 /// contains `\n`, the text is split across multiple `<w:t>` + `<w:br/>` pairs
@@ -37,6 +39,7 @@ use std::collections::HashMap;
 /// * `xml` - Original XML bytes
 /// * `replacements` - Map from node ID to replacement text
 /// * `policy` - How to handle `\n` characters in replacement values
+/// * `preserve_whitespace` - Whether to emit `xml:space="preserve"` for edge whitespace
 /// * `part` - Part name for error context (e.g., "word/document.xml")
 ///
 /// # Returns
@@ -61,7 +64,7 @@ use std::collections::HashMap;
 /// let mut replacements = HashMap::new();
 /// replacements.insert(0, "new".to_string());
 ///
-/// let output = apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, "test").unwrap();
+/// let output = apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, true, "test").unwrap();
 /// let output_str = String::from_utf8(output).unwrap();
 /// assert!(output_str.contains("<w:t>new</w:t>"));
 /// ```
@@ -69,13 +72,14 @@ pub fn apply_replacements(
     xml: &[u8],
     replacements: &HashMap<XmlNodeId, String>,
     policy: LineBreakPolicy,
+    preserve_whitespace: bool,
     part: &str,
 ) -> crate::Result<Vec<u8>> {
     // Pass 1: Build node-ID index (unused in simplified approach, kept for future optimization)
     let _node_index = build_node_index(xml, part)?;
 
     // Pass 2: Apply replacements
-    rewrite_with_replacements(xml, replacements, policy, part)
+    rewrite_with_replacements(xml, replacements, policy, preserve_whitespace, part)
 }
 
 /// Pass 1: Build a map from node ID → event index.
@@ -148,6 +152,7 @@ fn rewrite_with_replacements(
     xml: &[u8],
     replacements: &HashMap<XmlNodeId, String>,
     policy: LineBreakPolicy,
+    preserve_whitespace: bool,
     part: &str,
 ) -> crate::Result<Vec<u8>> {
     let mut reader = Reader::from_reader(xml);
@@ -179,8 +184,9 @@ fn rewrite_with_replacements(
                             // Suppress the original <w:t> start — we'll emit the
                             // segmented sequence when the text event fires.
                         } else {
-                            let needs_preserve = replacement.starts_with(char::is_whitespace)
-                                || replacement.ends_with(char::is_whitespace);
+                            let needs_preserve = preserve_whitespace
+                                && (replacement.starts_with(char::is_whitespace)
+                                    || replacement.ends_with(char::is_whitespace));
 
                             let mut elem = e.clone();
                             if needs_preserve {
@@ -220,7 +226,12 @@ fn rewrite_with_replacements(
                     if let Some(replacement) = replacements.get(&node_id) {
                         if policy == LineBreakPolicy::InsertWordBreak && replacement.contains('\n')
                         {
-                            emit_word_break_sequence(replacement, e, &mut writer)?;
+                            emit_word_break_sequence(
+                                replacement,
+                                e,
+                                preserve_whitespace,
+                                &mut writer,
+                            )?;
                         } else {
                             // `replacement` is already XML-escaped by the caller.
                             let text = BytesText::from_escaped(replacement.as_str());
@@ -288,6 +299,7 @@ fn emit_word_break_sequence(
     replacement: &str,
     // The original text event — unused for content but kept for type consistency
     _original: &BytesText<'_>,
+    preserve_whitespace: bool,
     writer: &mut Writer<Vec<u8>>,
 ) -> crate::Result<()> {
     // Normalise \r\n → \n before splitting so Windows line endings behave
@@ -312,7 +324,9 @@ fn emit_word_break_sequence(
         // whitespace so Word does not strip it).
         let mut t_start = BytesStart::new("w:t");
         t_start.push_attribute(("xmlns:w", w_ns));
-        if segment.starts_with(char::is_whitespace) || segment.ends_with(char::is_whitespace) {
+        if preserve_whitespace
+            && (segment.starts_with(char::is_whitespace) || segment.ends_with(char::is_whitespace))
+        {
             t_start.push_attribute(("xml:space", "preserve"));
         }
 
@@ -364,7 +378,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "new".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("<w:t>new</w:t>"));
@@ -382,7 +397,8 @@ mod tests {
         replacements.insert(0, "alpha".to_string());
         replacements.insert(1, "beta".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("alpha"));
@@ -401,7 +417,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(1, "changed".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("keep"));
@@ -423,7 +440,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, escaped);
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("&lt;script&gt;"));
@@ -442,7 +460,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, escaped);
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("Ada &amp; Co"));
@@ -459,7 +478,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "  leading".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains(r#"xml:space="preserve""#));
@@ -475,7 +495,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "trailing  ".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains(r#"xml:space="preserve""#));
@@ -491,7 +512,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "no_whitespace".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(!output_str.contains(r#"xml:space="preserve""#));
@@ -512,7 +534,8 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "first_replaced".to_string());
 
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("first_replaced"));
@@ -523,7 +546,8 @@ mod tests {
         replacements2.insert(0, "A".to_string());
         replacements2.insert(1, "B".to_string());
 
-        let output2 = apply_replacements(xml, &replacements2, lbp_word_break(), "test").unwrap();
+        let output2 =
+            apply_replacements(xml, &replacements2, lbp_word_break(), true, "test").unwrap();
         let output2_str = String::from_utf8(output2).unwrap();
         assert!(output2_str.contains(">A<"));
         assert!(output2_str.contains(">B<"));
@@ -536,7 +560,7 @@ mod tests {
         let xml = b"<w:p><w:t>unclosed";
         let replacements = HashMap::new();
 
-        let result = apply_replacements(xml, &replacements, lbp_word_break(), "test");
+        let result = apply_replacements(xml, &replacements, lbp_word_break(), true, "test");
         assert!(result.is_err());
     }
 
@@ -549,7 +573,8 @@ mod tests {
         </w:p>"#;
 
         let replacements = HashMap::new();
-        let output = apply_replacements(xml, &replacements, lbp_word_break(), "test").unwrap();
+        let output =
+            apply_replacements(xml, &replacements, lbp_word_break(), true, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("text"));
@@ -566,9 +591,14 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "line1\nline2".to_string());
 
-        let output =
-            apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, "test")
-                .unwrap();
+        let output = apply_replacements(
+            xml,
+            &replacements,
+            LineBreakPolicy::InsertWordBreak,
+            true,
+            "test",
+        )
+        .unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("line1"));
@@ -587,9 +617,14 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "a\nb\nc".to_string());
 
-        let output =
-            apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, "test")
-                .unwrap();
+        let output = apply_replacements(
+            xml,
+            &replacements,
+            LineBreakPolicy::InsertWordBreak,
+            true,
+            "test",
+        )
+        .unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("a") && output_str.contains("b") && output_str.contains("c"));
@@ -606,9 +641,14 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "line1\r\nline2".to_string());
 
-        let output =
-            apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, "test")
-                .unwrap();
+        let output = apply_replacements(
+            xml,
+            &replacements,
+            LineBreakPolicy::InsertWordBreak,
+            true,
+            "test",
+        )
+        .unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert_eq!(output_str.matches("w:br").count(), 1);
@@ -626,9 +666,14 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "plain".to_string());
 
-        let output =
-            apply_replacements(xml, &replacements, LineBreakPolicy::InsertWordBreak, "test")
-                .unwrap();
+        let output = apply_replacements(
+            xml,
+            &replacements,
+            LineBreakPolicy::InsertWordBreak,
+            true,
+            "test",
+        )
+        .unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("plain"));
@@ -647,9 +692,14 @@ mod tests {
         let mut replacements = HashMap::new();
         replacements.insert(0, "replaced".to_string());
 
-        let output =
-            apply_replacements(xml, &replacements, LineBreakPolicy::SplitParagraph, "test")
-                .unwrap();
+        let output = apply_replacements(
+            xml,
+            &replacements,
+            LineBreakPolicy::SplitParagraph,
+            true,
+            "test",
+        )
+        .unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
         assert!(output_str.contains("replaced"));

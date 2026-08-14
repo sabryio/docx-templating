@@ -27,6 +27,7 @@ pub(crate) fn apply_text_replacements(
     replacements: &[&TextReplacement],
     text_plane: &TextPlane,
     policy: LineBreakPolicy,
+    preserve_whitespace: bool,
     part_name: &str,
 ) -> Result<Vec<u8>> {
     // Build a snapshot of each node's original text.
@@ -105,8 +106,13 @@ pub(crate) fn apply_text_replacements(
         )
     };
 
-    let mut result =
-        crate::xml::rewriter::apply_replacements(xml, &rewrite_map, policy, part_name)?;
+    let mut result = crate::xml::rewriter::apply_replacements(
+        xml,
+        &rewrite_map,
+        policy,
+        preserve_whitespace,
+        part_name,
+    )?;
 
     // ── SplitParagraph post-pass ───────────────────────────────────────────────
     // Process splits in descending node_id order. Because each split replaces
@@ -124,6 +130,7 @@ pub(crate) fn apply_text_replacements(
             &result,
             node_id,
             &replacement,
+            preserve_whitespace,
             part_name,
         )?;
     }
@@ -181,6 +188,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::InsertWordBreak,
+            true,
             "test",
         )
         .unwrap();
@@ -202,6 +210,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::InsertWordBreak,
+            true,
             "test",
         )
         .unwrap();
@@ -227,6 +236,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::InsertWordBreak,
+            true,
             "test",
         )
         .unwrap();
@@ -250,6 +260,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::SplitParagraph,
+            true,
             "test",
         )
         .unwrap();
@@ -277,6 +288,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::SplitParagraph,
+            true,
             "test",
         )
         .unwrap();
@@ -298,6 +310,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::SplitParagraph,
+            true,
             "test",
         )
         .unwrap();
@@ -321,6 +334,7 @@ mod tests {
             &replacements,
             &text_plane,
             LineBreakPolicy::SplitParagraph,
+            true,
             "test",
         )
         .unwrap();

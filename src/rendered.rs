@@ -1,5 +1,6 @@
 //! Rendered document output.
 
+use std::io::Write;
 use std::path::Path;
 
 /// A rendered DOCX document.
@@ -47,6 +48,18 @@ impl RenderedDocument {
     /// Returns error if the file cannot be written.
     pub fn write_to_file(self, path: impl AsRef<Path>) -> crate::Result<()> {
         std::fs::write(path, self.bytes)?;
+        Ok(())
+    }
+
+    /// Write the rendered DOCX bytes to any `Write` sink.
+    ///
+    /// Consumes the `RenderedDocument`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing to the sink fails.
+    pub fn write_to_writer<W: Write>(self, mut writer: W) -> crate::Result<()> {
+        writer.write_all(&self.bytes)?;
         Ok(())
     }
 

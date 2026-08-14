@@ -465,6 +465,7 @@ pub(crate) fn remove_paragraph_blocks(
         &replacement_refs,
         text_plane,
         LineBreakPolicy::InsertWordBreak,
+        true,
         "block removal",
     )
 }

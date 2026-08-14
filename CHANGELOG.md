@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### `preserve_whitespace` Option (Complete)
+
+- ✅ `pub preserve_whitespace: bool` field added to `TemplateOptions` (default `true`)
+- ✅ `TemplateOptions::preserve_whitespace(bool)` builder method
+- ✅ When `true` (default): `xml:space="preserve"` is emitted on `<w:t>` elements whose replacement text has leading or trailing whitespace, preventing Word from stripping those spaces
+- ✅ When `false`: the attribute is never emitted on replacement nodes; Word applies its own whitespace-normalisation rules
+- ✅ Flag threaded through the full render pipeline:
+  - `apply_replacements()` / `emit_word_break_sequence()` in `xml/rewriter.rs`
+  - `emit_paragraph()` / `split_paragraph_at_newlines()` in `xml/paragraph_splitter.rs`
+  - `apply_text_replacements()` in `render/inline.rs`, `render/block.rs`, `render/loop_renderer.rs`, `render/part_renderer.rs`
+- ✅ Existing auto-detect behaviour is unchanged by default (`true` preserves all prior behaviour)
+- ✅ `write_to_writer` on `RenderedDocument` now has a rustdoc comment (fixes `missing_docs` clippy warning)
+- **Tests:** 5 new unit tests (3 in `options.rs`, 2 in `paragraph_splitter.rs`); total **409 passing, 0 failed**
+
 ### LineBreakPolicy — Newline Handling in Variable Values (Complete)
 
 - ✅ `LineBreakPolicy` enum added to `src/options.rs` with two variants:

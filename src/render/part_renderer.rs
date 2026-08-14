@@ -133,6 +133,7 @@ pub(crate) fn render_part(
             &adjusted_refs,
             &updated_plane,
             options.line_break_policy,
+            options.preserve_whitespace,
             &plan.part_name,
         )?;
     }

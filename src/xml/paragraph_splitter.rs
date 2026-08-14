@@ -40,6 +40,7 @@ pub(crate) fn split_paragraph_at_newlines(
     xml: &[u8],
     node_id: usize,
     replacement: &str,
+    preserve_whitespace: bool,
     part: &str,
 ) -> crate::Result<Vec<u8>> {
     // Normalise line endings once up-front.
@@ -55,7 +56,13 @@ pub(crate) fn split_paragraph_at_newlines(
 
     // Emit one <w:p> per segment.
     for segment in &segments {
-        emit_paragraph(&mut out, &parsed.p_pr_bytes, &parsed.r_pr_bytes, segment)?;
+        emit_paragraph(
+            &mut out,
+            &parsed.p_pr_bytes,
+            &parsed.r_pr_bytes,
+            segment,
+            preserve_whitespace,
+        )?;
     }
 
     // Bytes after the target paragraph.
@@ -317,6 +324,7 @@ fn emit_paragraph(
     // Already XML-escaped by the caller (inline.rs runs escape_text before
     // inserting into node_texts).
     segment: &str,
+    preserve_whitespace: bool,
 ) -> crate::Result<()> {
     let w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -346,11 +354,13 @@ fn emit_paragraph(
     let mut writer = Writer::new(bytes);
 
     // <w:t> — set xml:space="preserve" when segment has leading/trailing whitespace
-    // or is empty (so Word doesn't silently discard it).
+    // or is empty (so Word doesn't silently discard it). Gated on preserve_whitespace
+    // so users who opt out get Word's default normalisation instead.
     let mut t_start = quick_xml::events::BytesStart::new("w:t");
-    if segment.is_empty()
-        || segment.starts_with(char::is_whitespace)
-        || segment.ends_with(char::is_whitespace)
+    if preserve_whitespace
+        && (segment.is_empty()
+            || segment.starts_with(char::is_whitespace)
+            || segment.ends_with(char::is_whitespace))
     {
         t_start.push_attribute(("xml:space", "preserve"));
     }
@@ -410,7 +420,7 @@ mod tests {
     #[test]
     fn splits_into_two_paragraphs() {
         let xml = doc(&simple_para("{{name}}"));
-        let result = split_paragraph_at_newlines(&xml, 0, "line1\nline2", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "line1\nline2", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         // Two separate <w:p> elements.
@@ -424,7 +434,7 @@ mod tests {
     #[test]
     fn splits_into_three_paragraphs() {
         let xml = doc(&simple_para("{{name}}"));
-        let result = split_paragraph_at_newlines(&xml, 0, "a\nb\nc", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "a\nb\nc", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         assert_eq!(s.matches("<w:p").count(), 3);
@@ -438,7 +448,7 @@ mod tests {
     #[test]
     fn crlf_normalised_to_two_paragraphs() {
         let xml = doc(&simple_para("{{x}}"));
-        let result = split_paragraph_at_newlines(&xml, 0, "line1\r\nline2", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "line1\r\nline2", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         assert_eq!(s.matches("<w:p").count(), 2);
@@ -450,7 +460,7 @@ mod tests {
     fn p_pr_inherited_by_each_paragraph() {
         let para = r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{{x}}</w:t></w:r></w:p>"#;
         let xml = doc(para);
-        let result = split_paragraph_at_newlines(&xml, 0, "first\nsecond", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "first\nsecond", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         // Both produced paragraphs should contain the pPr.
@@ -464,7 +474,7 @@ mod tests {
     fn r_pr_inherited_by_each_run() {
         let para = r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{{x}}</w:t></w:r></w:p>"#;
         let xml = doc(para);
-        let result = split_paragraph_at_newlines(&xml, 0, "bold1\nbold2", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "bold1\nbold2", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         let r_pr_count = s.matches("<w:rPr>").count();
@@ -483,7 +493,7 @@ mod tests {
         );
         let xml = doc(&body);
         // node_id 0 = "intro", node_id 1 = "{{name}}", node_id 2 = "outro"
-        let result = split_paragraph_at_newlines(&xml, 1, "A\nB", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 1, "A\nB", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         assert!(s.contains("intro"), "preceding paragraph lost");
@@ -499,7 +509,7 @@ mod tests {
     fn empty_segment_produces_empty_paragraph() {
         let xml = doc(&simple_para("{{x}}"));
         // "a\n\nb" → three segments: "a", "", "b"
-        let result = split_paragraph_at_newlines(&xml, 0, "a\n\nb", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "a\n\nb", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         assert_eq!(s.matches("<w:p").count(), 3);
@@ -515,7 +525,7 @@ mod tests {
     #[test]
     fn unknown_node_id_returns_error() {
         let xml = doc(&simple_para("text"));
-        let result = split_paragraph_at_newlines(&xml, 99, "irrelevant\ntext", "test");
+        let result = split_paragraph_at_newlines(&xml, 99, "irrelevant\ntext", true, "test");
         assert!(result.is_err(), "expected error for unknown node_id");
     }
 
@@ -524,10 +534,35 @@ mod tests {
     #[test]
     fn single_segment_produces_one_paragraph() {
         let xml = doc(&simple_para("{{x}}"));
-        let result = split_paragraph_at_newlines(&xml, 0, "no newline here", "test").unwrap();
+        let result = split_paragraph_at_newlines(&xml, 0, "no newline here", true, "test").unwrap();
         let s = String::from_utf8(result).unwrap();
 
         assert_eq!(s.matches("<w:p").count(), 1);
         assert!(s.contains("no newline here"));
+    }
+
+    // ── preserve_whitespace: false ────────────────────────────────────────────
+
+    #[test]
+    fn preserve_false_omits_xml_space_on_empty_segment() {
+        let xml = doc(&simple_para("{{x}}"));
+        // "a\n\nb" → empty middle segment; with preserve_whitespace=false the
+        // attribute must not appear.
+        let result = split_paragraph_at_newlines(&xml, 0, "a\n\nb", false, "test").unwrap();
+        let s = String::from_utf8(result).unwrap();
+
+        assert_eq!(s.matches("<w:p").count(), 3);
+        assert!(!s.contains(r#"xml:space="preserve""#));
+    }
+
+    #[test]
+    fn preserve_false_omits_xml_space_on_whitespace_segment() {
+        let xml = doc(&simple_para("{{x}}"));
+        let result =
+            split_paragraph_at_newlines(&xml, 0, "  leading\nnormal", false, "test").unwrap();
+        let s = String::from_utf8(result).unwrap();
+
+        assert_eq!(s.matches("<w:p").count(), 2);
+        assert!(!s.contains(r#"xml:space="preserve""#));
     }
 }
