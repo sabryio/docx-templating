@@ -25,3 +25,47 @@ insta = "1.39"
 [[bin]]
 name = "gen-fixtures"
 path = "src/bin/gen_fixtures.rs"
+
+[[bin]]
+name = "gen-examples"
+path = "src/bin/gen_examples.rs"
+
+[[example]]
+name = "01_hello_world"
+path = "examples/01_hello_world.rs"
+
+[[example]]
+name = "02_invoice"
+path = "examples/02_invoice.rs"
+
+[[example]]
+name = "03_employee_contract"
+path = "examples/03_employee_contract.rs"
+
+[[example]]
+name = "04_report_with_loops"
+path = "examples/04_report_with_loops.rs"
+
+[[example]]
+name = "05_missing_value_policies"
+path = "examples/05_missing_value_policies.rs"
+
+[[example]]
+name = "06_line_break_policy"
+path = "examples/06_line_break_policy.rs"
+
+[[example]]
+name = "07_certificate"
+path = "examples/07_certificate.rs"
+
+[[example]]
+name = "08_bytes_api"
+path = "examples/08_bytes_api.rs"
+
+[[example]]
+name = "09_table_data_export"
+path = "examples/09_table_data_export.rs"
+
+[[example]]
+name = "10_batch_render"
+path = "examples/10_batch_render.rs"

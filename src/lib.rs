@@ -40,10 +40,10 @@
 //!
 //! ## Status
 //!
-//! **Current version: 0.0.1 (Phase 5 - Inline Variable Replacement MVP)**
-//!
-//! This library is under active development. The MVP supports inline variable
-//! replacement. Conditionals and loops are coming in later phases.
+//! **Current version: 0.8.0** — Phases 0–10 complete.
+//! Variable replacement, conditionals, paragraph loops, table-row loops, and
+//! hardening are all production-ready. Phase 9 (multi-part: headers, footers)
+//! is in progress.
 //!
 
 #![forbid(unsafe_code)]
