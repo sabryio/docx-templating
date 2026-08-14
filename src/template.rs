@@ -159,7 +159,13 @@ impl<S: PackageSource> Template<S> {
         let context = context.into();
 
         // Evaluate AST to produce render plan
-        let plan = evaluate_to_plan(&self.ast, &context, &self.options, DOCUMENT)?;
+        let plan = evaluate_to_plan(
+            &self.ast,
+            &context,
+            &self.options,
+            DOCUMENT,
+            &self.text_plane,
+        )?;
 
         // Apply plan to XML using render layer
         let original_xml = self.source.read_part(DOCUMENT)?.ok_or_else(|| {

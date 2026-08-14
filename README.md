@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## ⚠️ Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 6 complete — Conditionals)
+**Current Version:** 0.0.1 (Phase 6 complete — Multi-Paragraph Conditionals)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -53,13 +53,27 @@ output.write_to_file("output.docx")?;
 
 ### Conditionals
 
-Template files can use `{% if %}` blocks. The block tags are removed from the output; only the chosen branch content remains:
+Template files can use `{% if %}` blocks. The block tags are removed from the output; only the chosen branch content remains.
+
+**Inline** (tags and content in the same paragraph):
 
 ```
 {% if user.active %}Welcome back, {{user.name}}!{% endif %}
 {% if user.vip %}VIP benefits apply.{% else %}Standard access.{% endif %}
 {% if not user.active %}Your account is inactive.{% endif %}
 ```
+
+**Multi-paragraph** (each tag on its own paragraph, as Word naturally produces):
+
+```
+{% if user.active %}
+
+Welcome back, {{user.name}}!
+
+{% endif %}
+```
+
+When the condition is true, the tag paragraphs are removed and the body paragraph is kept with variables substituted. When false, all paragraphs in the block are removed — no empty lines are left behind.
 
 ### Missing Value Policy
 
@@ -130,7 +144,7 @@ let template = Template::from_path("template.docx")?
 - All replacement text XML-escaped automatically
 - Bug fixed: winnow parser now uses `LocatingSlice` for correct forward-counting spans
 
-### Phase 6 — Conditionals
+### Phase 6 — Conditionals and Multi-Paragraph Conditionals
 
 - `{% if condition %}...{% endif %}` block evaluation with truthiness checking
 - `{% if condition %}...{% else %}...{% endif %}` with else branches
@@ -138,12 +152,16 @@ let template = Template::from_path("template.docx")?
 - Variables inside conditionals: `{% if show %}{{name}}{% endif %}` evaluates both operations correctly
 - `not` expression support: `{% if not active %}` inverts truthiness
 - Template syntax removal: only the taken branch content appears in output (template tags removed)
+- **Multi-paragraph conditionals**: `{% if %}` and `{% endif %}` on separate `<w:p>` elements — entire tag paragraphs removed, body paragraphs kept or deleted cleanly (no empty lines)
+- `ParagraphBoundary` metadata on `TextPlane`: records `(index, text_start, text_end)` per `<w:p>`
+- `TextPlane::paragraphs_in_range()`: query method returns indices of fully-covered paragraphs
+- `RenderOperation::ParagraphRemoval`: new variant for whole-element `<w:p>` deletion
+- `remove_paragraphs()`: streaming XML pass that deletes paragraphs by index with nested-depth tracking
+- Offset adjustment unified: paragraph-removal text shifts and block-removal text shifts combined before recalculating variable positions
 - `Node::span()` helper added to AST for unified offset access across node types
-- `RenderOperation` enum: unified representation for `TextReplacement` and `BlockRemoval`
-- Render layer restructure: separated `inline.rs` (variable substitution), `block.rs` (block removal), `part_renderer.rs` (orchestration)
-- `adjust_replacement_offsets()`: delta tracking to recalculate variable offsets after block removals
-- Reverse-order removal application: prevents cascading offset errors when removing multiple blocks
-- Technical debt documented: double text-plane extraction noted for future optimization (Phase 7+)
+- `RenderOperation` enum: unified representation for `TextReplacement`, `BlockRemoval`, and `ParagraphRemoval`
+- Render layer structure: `inline.rs` (variable substitution), `block.rs` (block + paragraph removal), `part_renderer.rs` (orchestration with three-step pipeline)
+- Technical debt documented: multi-pass text-plane extraction noted for future single-pass optimisation (post-Phase 7)
 
 ## Architecture
 
@@ -177,7 +195,7 @@ src/
 ├── xml/                   # XML processing (Phase 2 ✅)
 │   ├── names.rs           # Word XML namespace constants
 │   ├── escape.rs          # XML escaping utilities
-│   ├── text_plane.rs      # TextPlane, TextFragment, XmlNodeId
+│   ├── text_plane.rs      # TextPlane, TextFragment, XmlNodeId, ParagraphBoundary
 │   ├── rewriter.rs        # apply_replacements() two-pass rewriter
 │   └── normalize.rs       # Whitespace normalization (Phase 6+ stub)
 ├── syntax/                # Template syntax parser (Phase 3 ✅)
@@ -190,11 +208,11 @@ src/
 │   ├── truthiness.rs      # Boolean coercion for conditionals
 │   ├── conversion.rs      # Value-to-string formatting
 │   ├── evaluator.rs       # AST → RenderPlan evaluation (conditionals + variables)
-│   └── plan.rs            # RenderPlan, RenderOperation, TextReplacement, BlockRemoval
+│   └── plan.rs            # RenderPlan, RenderOperation (TextReplacement, BlockRemoval, ParagraphRemoval)
 └── render/                # XML mutation (Phases 5-6 ✅)
     ├── inline.rs          # apply_text_replacements() variable substitution
-    ├── block.rs           # remove_paragraph_blocks() template tag removal
-    └── part_renderer.rs   # render_part() orchestration + offset adjustment
+    ├── block.rs           # remove_paragraph_blocks() tag erasure; remove_paragraphs() element deletion
+    └── part_renderer.rs   # render_part() three-step pipeline + unified offset adjustment
 ```
 
 ## Development

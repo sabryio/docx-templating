@@ -9,11 +9,12 @@ use crate::engine::{
 };
 use crate::options::{MissingValuePolicy, TemplateOptions};
 use crate::syntax::ast::{Expression, Node, Path};
+use crate::xml::text_plane::TextPlane;
 
 /// Evaluate an AST to produce a render plan.
 ///
 /// Walks the AST nodes and resolves variable placeholders against the context,
-/// building a plan of text replacements.
+/// building a plan of text replacements and block/paragraph removals.
 ///
 /// Phase 6 handles Variable and If nodes. For blocks are still unsupported.
 ///
@@ -28,14 +29,13 @@ pub fn evaluate_to_plan(
     context: &Context,
     options: &TemplateOptions,
     part_name: &str,
+    text_plane: &TextPlane,
 ) -> crate::Result<RenderPlan> {
     let mut plan = RenderPlan::new(part_name.to_string());
 
     for node in ast {
         match node {
-            Node::Text(_) => {
-                // Text nodes don't need replacement
-            }
+            Node::Text(_) => {}
             Node::Variable(var_node) => {
                 let replacement = evaluate_variable(&var_node.expression, context, options)?;
                 plan.add_replacement(TextReplacement::new(
@@ -45,7 +45,7 @@ pub fn evaluate_to_plan(
                 ));
             }
             Node::If(if_node) => {
-                evaluate_if_node(if_node, context, options, &mut plan)?;
+                evaluate_if_node(if_node, context, options, text_plane, &mut plan)?;
             }
             Node::For(_) => {
                 return Err(RenderError::UnsupportedBlockPlacement {
@@ -53,9 +53,7 @@ pub fn evaluate_to_plan(
                 }
                 .into());
             }
-            Node::Comment(_) => {
-                // Comments are ignored during rendering
-            }
+            Node::Comment(_) => {}
         }
     }
 
@@ -100,54 +98,92 @@ fn evaluate_if_node(
     if_node: &crate::syntax::ast::IfNode,
     context: &Context,
     options: &TemplateOptions,
+    text_plane: &TextPlane,
     plan: &mut RenderPlan,
 ) -> crate::Result<()> {
-    // Evaluate the condition expression
     let condition_value = evaluate_condition(&if_node.condition, context)?;
     let is_condition_true = is_truthy(&condition_value);
 
     if is_condition_true {
-        // Condition is true - process the then_branch content
         for node in &if_node.then_branch {
-            evaluate_node_recursive(node, context, options, plan)?;
+            evaluate_node_recursive(node, context, options, text_plane, plan)?;
         }
-
-        // Now remove everything EXCEPT the then_branch content:
-        // - Remove from if_node.span.start to first_then_node.span.start (opening tag)
-        // - If there's an else branch, remove from last_then_node.span.end to if_node.span.end (else branch + closing tag)
-        // - If no else branch, remove from last_then_node.span.end to if_node.span.end (closing tag)
 
         if let (Some(first), Some(last)) = (if_node.then_branch.first(), if_node.then_branch.last())
         {
-            // Remove opening tag: {% if ... %}
-            plan.add_block_removal(if_node.span.start, first.span().start);
-
-            // Remove everything after the then branch content
-            plan.add_block_removal(last.span().end, if_node.span.end);
+            emit_removal(if_node.span.start, first.span().start, text_plane, plan);
+            emit_removal(last.span().end, if_node.span.end, text_plane, plan);
         }
     } else if let Some(else_branch) = &if_node.else_branch {
-        // Condition is false but there's an else branch - process it
         for node in else_branch {
-            evaluate_node_recursive(node, context, options, plan)?;
+            evaluate_node_recursive(node, context, options, text_plane, plan)?;
         }
-
-        // Remove everything EXCEPT the else_branch content:
-        // - Remove from if_node.span.start to first_else_node.span.start (if tag + then branch + else tag)
-        // - Remove from last_else_node.span.end to if_node.span.end (closing endif tag)
 
         if let (Some(first), Some(last)) = (else_branch.first(), else_branch.last()) {
-            // Remove everything before the else branch content
-            plan.add_block_removal(if_node.span.start, first.span().start);
-
-            // Remove closing tag: {% endif %}
-            plan.add_block_removal(last.span().end, if_node.span.end);
+            emit_removal(if_node.span.start, first.span().start, text_plane, plan);
+            emit_removal(last.span().end, if_node.span.end, text_plane, plan);
         }
     } else {
-        // Condition is false and no else branch - remove the entire block
-        plan.add_block_removal(if_node.span.start, if_node.span.end);
+        emit_removal(if_node.span.start, if_node.span.end, text_plane, plan);
     }
 
     Ok(())
+}
+
+/// Emit either a `ParagraphRemoval` or a `BlockRemoval` for the range `[start, end)`.
+///
+/// When the range fully covers one or more `<w:p>` elements (as reported by
+/// `TextPlane::paragraphs_in_range`), those paragraphs are scheduled for
+/// whole-element deletion.  Any portion of the range that falls outside a
+/// fully-covered paragraph is scheduled as an inline `BlockRemoval` so that
+/// mixed paragraphs (tag text alongside user content) are still handled
+/// correctly.
+fn emit_removal(start: usize, end: usize, text_plane: &TextPlane, plan: &mut RenderPlan) {
+    if start >= end {
+        return;
+    }
+
+    let para_indices = text_plane.paragraphs_in_range(start, end);
+
+    if para_indices.is_empty() {
+        // Entirely within a single paragraph — inline text removal.
+        plan.add_block_removal(start, end);
+        return;
+    }
+
+    // Schedule whole-paragraph deletion for fully-covered paragraphs.
+    plan.add_paragraph_removal(para_indices.clone());
+
+    // Check whether any text outside those fully-covered paragraphs remains
+    // in the removal range and needs an inline BlockRemoval.
+    //
+    // This handles the edge case where the removal range begins or ends
+    // mid-paragraph (e.g. "Hello {% if x %}" — "Hello " must stay).
+    let covered_start = text_plane
+        .boundaries
+        .iter()
+        .filter(|b| para_indices.contains(&b.index))
+        .map(|b| b.text_start)
+        .min()
+        .unwrap_or(start);
+
+    let covered_end = text_plane
+        .boundaries
+        .iter()
+        .filter(|b| para_indices.contains(&b.index))
+        .map(|b| b.text_end)
+        .max()
+        .unwrap_or(end);
+
+    // Prefix remainder (before the first fully-covered paragraph).
+    if start < covered_start {
+        plan.add_block_removal(start, covered_start);
+    }
+
+    // Suffix remainder (after the last fully-covered paragraph).
+    if covered_end < end {
+        plan.add_block_removal(covered_end, end);
+    }
 }
 
 /// Recursively evaluate a single node (for nested blocks).
@@ -155,13 +191,11 @@ fn evaluate_node_recursive(
     node: &Node,
     context: &Context,
     options: &TemplateOptions,
+    text_plane: &TextPlane,
     plan: &mut RenderPlan,
 ) -> crate::Result<()> {
     match node {
-        Node::Text(_) => {
-            // Text nodes don't need replacement
-            Ok(())
-        }
+        Node::Text(_) => Ok(()),
         Node::Variable(var_node) => {
             let replacement = evaluate_variable(&var_node.expression, context, options)?;
             plan.add_replacement(TextReplacement::new(
@@ -171,18 +205,12 @@ fn evaluate_node_recursive(
             ));
             Ok(())
         }
-        Node::If(if_node) => {
-            // Recursively evaluate nested if blocks
-            evaluate_if_node(if_node, context, options, plan)
-        }
+        Node::If(if_node) => evaluate_if_node(if_node, context, options, text_plane, plan),
         Node::For(_) => Err(RenderError::UnsupportedBlockPlacement {
             message: "loops not yet supported (Phase 7)".to_string(),
         }
         .into()),
-        Node::Comment(_) => {
-            // Comments are ignored
-            Ok(())
-        }
+        Node::Comment(_) => Ok(()),
     }
 }
 
@@ -239,6 +267,7 @@ mod tests {
     use super::*;
     use crate::syntax::ast::PathSegment;
     use crate::syntax::Span;
+    use crate::xml::text_plane::TextPlane;
     use serde_json::json;
 
     fn make_var_node(path_str: &str, start: usize, end: usize) -> Node {
@@ -252,13 +281,21 @@ mod tests {
         })
     }
 
+    /// Empty text plane — no paragraph boundaries.
+    /// All `paragraphs_in_range` calls return `[]`, so every removal falls
+    /// through to `BlockRemoval`, preserving all pre-multi-paragraph behaviour.
+    fn empty_plane() -> TextPlane {
+        TextPlane::new()
+    }
+
     #[test]
     fn evaluate_simple_variable() {
         let ast = vec![make_var_node("name", 0, 8)];
         let ctx = Context::from_json(json!({"name": "Ada"}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         let replacements = plan.text_replacements();
         assert_eq!(replacements.len(), 1);
@@ -279,7 +316,8 @@ mod tests {
         let ctx = Context::from_json(json!({"user": {"name": "Grace"}}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         let replacements = plan.text_replacements();
         assert_eq!(replacements[0].replacement, "Grace");
@@ -291,7 +329,7 @@ mod tests {
         let ctx = Context::from_json(json!({}));
         let opts = TemplateOptions::default(); // default is Error
 
-        let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml");
+        let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane());
         assert!(result.is_err());
     }
 
@@ -301,7 +339,8 @@ mod tests {
         let ctx = Context::from_json(json!({}));
         let opts = TemplateOptions::default().missing_value_policy(MissingValuePolicy::Empty);
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         let replacements = plan.text_replacements();
         assert_eq!(replacements[0].replacement, "");
@@ -314,7 +353,8 @@ mod tests {
         let opts =
             TemplateOptions::default().missing_value_policy(MissingValuePolicy::KeepPlaceholder);
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         let replacements = plan.text_replacements();
         assert_eq!(replacements[0].replacement, "{{missing}}");
@@ -329,7 +369,8 @@ mod tests {
         let ctx = Context::from_json(json!({}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         assert_eq!(plan.text_replacements().len(), 0);
     }
@@ -345,7 +386,8 @@ mod tests {
         let ctx = Context::from_json(json!({"active": true, "name": "Ada"}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // Should evaluate the then branch
         let replacements = plan.text_replacements();
@@ -364,7 +406,8 @@ mod tests {
         let ctx = Context::from_json(json!({"active": false, "name": "Ada"}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // Should add block removal
         let removals = plan.block_removals();
@@ -387,7 +430,8 @@ mod tests {
         }));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // Should evaluate then branch only
         let replacements = plan.text_replacements();
@@ -410,7 +454,8 @@ mod tests {
         }));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // Should evaluate else branch only
         let replacements = plan.text_replacements();
@@ -429,7 +474,8 @@ mod tests {
         let ctx = Context::from_json(json!({"disabled": false, "msg": "Enabled"}));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // not(false) = true, should include then branch
         let replacements = plan.text_replacements();
@@ -460,7 +506,8 @@ mod tests {
         }));
         let opts = TemplateOptions::default();
 
-        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+        let plan =
+            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
 
         // Both conditions true, should evaluate innermost variable
         let replacements = plan.text_replacements();
@@ -479,7 +526,7 @@ mod tests {
         let ctx = Context::from_json(json!({}));
         let opts = TemplateOptions::default();
 
-        let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml");
+        let result = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane());
         assert!(result.is_err());
     }
 }

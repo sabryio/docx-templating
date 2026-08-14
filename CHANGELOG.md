@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase 6 — Multi-Paragraph Conditionals (Complete)
+
+- ✅ `{% if %}...{% endif %}` blocks spanning multiple `<w:p>` elements now work correctly
+- ✅ Tag-only paragraphs (`{% if user.active %}`, `{% endif %}`) are removed entirely — no empty lines left behind
+- ✅ Body paragraphs are kept (truthy) or removed (falsy) as whole XML elements, not just text erasure
+- ✅ Variables inside surviving body paragraphs are substituted correctly after paragraph removal
+- ✅ `{% else %}` branches work at paragraph level (same mechanics)
+- ✅ Nested multi-paragraph conditionals work (outer and inner block combinations)
+- ✅ Single-paragraph (inline) conditionals from Phase 6 are unaffected — full regression coverage
+- ✅ `ParagraphBoundary` struct added to `TextPlane` — records `(index, text_start, text_end)` for each `<w:p>`
+- ✅ `TextPlane::paragraphs_in_range(start, end)` — returns indices of fully-covered paragraphs
+- ✅ `RenderOperation::ParagraphRemoval { indices }` variant added alongside `BlockRemoval`
+- ✅ `RenderPlan::add_paragraph_removal()` and `paragraph_removals()` accessors added
+- ✅ `evaluate_to_plan` gains `text_plane: &TextPlane` parameter; `emit_removal()` routes each removal to `ParagraphRemoval` or `BlockRemoval` based on paragraph boundary coverage
+- ✅ `remove_paragraphs(xml, indices)` in `render/block.rs` — streaming XML pass that deletes `<w:p>` elements by index with nested-paragraph depth tracking
+- ✅ `render_part` orchestration updated: paragraph removal → block removal → offset adjustment → variable substitution
+- ✅ Offset adjustment now accounts for text removed by both paragraph deletions and block removals before recalculating variable positions
+- **Tests:** 21 new tests (8 `text_plane` boundary/range unit tests + 4 `plan` unit tests + 5 `block::remove_paragraphs` unit tests + 1 `part_renderer` unit test + 8 integration tests); total **208 lib + 21 integration + 16 doc = 245 passing**
+
 ## [0.0.1] - Phase 6 Complete - 2026-08-14
 
 ### Phase 6 - Conditionals (Complete)

@@ -24,6 +24,23 @@ use quick_xml::Reader;
 /// encountered. IDs are **paragraph-scoped** (reset at each `<w:p>` boundary).
 pub type XmlNodeId = usize;
 
+/// The text-offset extent of a single `<w:p>` element within a `TextPlane`.
+///
+/// `text_start` and `text_end` are byte offsets into `TextPlane::text` — the
+/// half-open range `[text_start, text_end)` covers all text that originated
+/// from `<w:t>` nodes inside this paragraph.  When a paragraph has no `<w:t>`
+/// children both values equal the cursor position at the time the `<w:p>` was
+/// entered, so `text_start == text_end`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphBoundary {
+    /// Sequential paragraph index (0-based, document order).
+    pub index: usize,
+    /// Offset of the first character belonging to this paragraph (inclusive).
+    pub text_start: usize,
+    /// Offset one past the last character belonging to this paragraph (exclusive).
+    pub text_end: usize,
+}
+
 /// Logical text extracted from a DOCX container with offset mapping.
 ///
 /// # Example
@@ -48,6 +65,8 @@ pub struct TextPlane {
     pub text: String,
     /// Mapping from character ranges to source XML nodes.
     pub fragments: Vec<TextFragment>,
+    /// One entry per `<w:p>` element, in document order.
+    pub boundaries: Vec<ParagraphBoundary>,
 }
 
 /// A contiguous range of text within a `TextPlane` that originated from a single `<w:t>` node.
@@ -67,6 +86,7 @@ impl TextPlane {
         Self {
             text: String::new(),
             fragments: Vec::new(),
+            boundaries: Vec::new(),
         }
     }
 
@@ -96,6 +116,32 @@ impl TextPlane {
             .iter()
             .filter(|frag| frag.start < end && frag.end > start)
             .map(|frag| frag.node_id)
+            .collect()
+    }
+
+    /// Return the indices of paragraphs whose entire text content is covered
+    /// by the half-open range `[start, end)`.
+    ///
+    /// A paragraph is "covered" when `start <= para.text_start` and
+    /// `para.text_end <= end`. Tag-only paragraphs (where `text_start ==
+    /// text_end`) are included when `start <= text_start && text_start <= end`
+    /// — i.e. the empty range falls inside the removal region.
+    ///
+    /// Used by the evaluator to decide whether a block removal should become
+    /// a `ParagraphRemoval` (whole-element delete) rather than a `BlockRemoval`
+    /// (text-content erase).
+    pub fn paragraphs_in_range(&self, start: usize, end: usize) -> Vec<usize> {
+        self.boundaries
+            .iter()
+            .filter(|b| {
+                if b.text_start == b.text_end {
+                    // Empty paragraph: include it when its position falls inside [start, end)
+                    start <= b.text_start && b.text_start < end
+                } else {
+                    start <= b.text_start && b.text_end <= end
+                }
+            })
+            .map(|b| b.index)
             .collect()
     }
 }
@@ -148,7 +194,10 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
 
     let mut plane = TextPlane::new();
     let mut node_counter = 0usize;
+    let mut para_counter = 0usize;
     let mut in_text_node = false;
+    // Track the text cursor at the moment we entered the current <w:p>.
+    let mut current_para_text_start: Option<usize> = None;
     let mut buf = Vec::new();
 
     loop {
@@ -158,8 +207,9 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
                 let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
 
                 if is_w_element(name_str, "p") {
-                    // Reset node counter at paragraph boundary
+                    // Reset node counter and record the text cursor at paragraph entry.
                     node_counter = 0;
+                    current_para_text_start = Some(plane.text.len());
                 } else if is_w_element(name_str, "t") {
                     in_text_node = true;
                 }
@@ -171,6 +221,16 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
                 if is_w_element(name_str, "t") {
                     in_text_node = false;
                     node_counter += 1;
+                } else if is_w_element(name_str, "p") {
+                    // Close the current paragraph boundary.
+                    if let Some(text_start) = current_para_text_start.take() {
+                        plane.boundaries.push(ParagraphBoundary {
+                            index: para_counter,
+                            text_start,
+                            text_end: plane.text.len(),
+                        });
+                        para_counter += 1;
+                    }
                 }
             }
             Ok(Event::Text(ref e)) if in_text_node => {
@@ -406,5 +466,114 @@ mod tests {
 
         let plane = extract_text_plane(xml).unwrap();
         assert_eq!(plane.text, "Ada & Co");
+    }
+
+    // ── ParagraphBoundary tracking ────────────────────────────────────────────
+
+    #[test]
+    fn boundaries_recorded_for_each_paragraph() {
+        let xml =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>Hello</w:t></w:r></w:p>
+                <w:p><w:r><w:t>World</w:t></w:r></w:p>
+            </w:body>
+        </w:document>"#;
+
+        let plane = extract_text_plane(xml).unwrap();
+        assert_eq!(plane.boundaries.len(), 2);
+        assert_eq!(plane.boundaries[0].index, 0);
+        assert_eq!(plane.boundaries[0].text_start, 0);
+        assert_eq!(plane.boundaries[0].text_end, 5); // "Hello"
+        assert_eq!(plane.boundaries[1].index, 1);
+        assert_eq!(plane.boundaries[1].text_start, 5);
+        assert_eq!(plane.boundaries[1].text_end, 10); // "World"
+    }
+
+    #[test]
+    fn empty_paragraph_has_equal_start_and_end() {
+        let xml =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>Before</w:t></w:r></w:p>
+                <w:p></w:p>
+                <w:p><w:r><w:t>After</w:t></w:r></w:p>
+            </w:body>
+        </w:document>"#;
+
+        let plane = extract_text_plane(xml).unwrap();
+        assert_eq!(plane.boundaries.len(), 3);
+        let empty = &plane.boundaries[1];
+        assert_eq!(empty.text_start, empty.text_end); // empty paragraph
+    }
+
+    // ── paragraphs_in_range ───────────────────────────────────────────────────
+
+    #[test]
+    fn paragraphs_in_range_returns_fully_covered() {
+        let xml =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>{% if x %}</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Body text</w:t></w:r></w:p>
+                <w:p><w:r><w:t>{% endif %}</w:t></w:r></w:p>
+            </w:body>
+        </w:document>"#;
+
+        // text: "{% if x %}Body text{% endif %}"
+        //        0         10        19         30
+        let plane = extract_text_plane(xml).unwrap();
+        let text = &plane.text;
+        assert_eq!(text, "{% if x %}Body text{% endif %}");
+
+        // All three paragraphs should be returned when the whole range is covered.
+        let indices = plane.paragraphs_in_range(0, text.len());
+        assert_eq!(indices, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn paragraphs_in_range_excludes_partially_covered() {
+        // Para 0: "Hello " (0..6), Para 1: "World" (6..11)
+        let xml =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>Hello </w:t></w:r></w:p>
+                <w:p><w:r><w:t>World</w:t></w:r></w:p>
+            </w:body>
+        </w:document>"#;
+
+        let plane = extract_text_plane(xml).unwrap();
+
+        // Range covers only the first paragraph fully.
+        let indices = plane.paragraphs_in_range(0, 6);
+        assert_eq!(indices, vec![0]);
+
+        // Range that only partially overlaps para 1 should NOT include it.
+        let indices = plane.paragraphs_in_range(0, 8); // cuts into "World"
+        assert_eq!(indices, vec![0]); // para 1 not fully covered
+    }
+
+    #[test]
+    fn empty_paragraph_included_when_position_in_range() {
+        // Para 0: "A" (0..1), Para 1: empty (1..1), Para 2: "B" (1..2)
+        let xml =
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>A</w:t></w:r></w:p>
+                <w:p></w:p>
+                <w:p><w:r><w:t>B</w:t></w:r></w:p>
+            </w:body>
+        </w:document>"#;
+
+        let plane = extract_text_plane(xml).unwrap();
+        assert_eq!(plane.text, "AB");
+
+        // Range covers all three paragraphs.
+        let indices = plane.paragraphs_in_range(0, 2);
+        assert_eq!(indices, vec![0, 1, 2]);
+
+        // Range starting at 1 should include the empty paragraph (position 1 is inside [1, 2)).
+        let indices = plane.paragraphs_in_range(1, 2);
+        assert_eq!(indices, vec![1, 2]);
     }
 }

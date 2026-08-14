@@ -6,75 +6,95 @@ use crate::engine::RenderPlan;
 use crate::xml::text_plane::TextPlane;
 use crate::Result;
 
-use super::{block::remove_paragraph_blocks, inline::apply_text_replacements};
+use super::{
+    block::{remove_paragraph_blocks, remove_paragraphs},
+    inline::apply_text_replacements,
+};
 
 /// Render a document part by applying the render plan.
 ///
-/// This orchestrates both inline text replacements (variable substitutions)
-/// and block-level operations (removing template syntax for conditionals).
+/// This orchestrates paragraph-level element removal, inline block removal,
+/// and variable text replacement in the correct order.
 ///
 /// # Order of Operations
 ///
-/// 1. **Block removals** are applied first (removes `{% if %}...{% endif %}` tags)
-/// 2. **Text replacement offsets** are adjusted to account for removed text
-/// 3. **Text replacements** are applied (variable substitutions)
-///
-/// # Offset Adjustment Strategy
-///
-/// When block removals are applied before text replacements, character offsets
-/// change. For example:
-///
-/// ```text
-/// Before: "Hello {% if show %}{{name}}{% endif %}!"
-///          ^^^^^^              ^^^^^^^^
-///          0-5                 24-32 (variable offset)
-///
-/// After block removal: "Hello {{name}}!"
-///                       ^^^^^^ ^^^^^^^^
-///                       0-5    6-14 (adjusted offset)
-/// ```
-///
-/// The `adjust_replacement_offsets()` function recalculates offsets by subtracting
-/// the total length of all block removals that occurred before each replacement.
+/// 1. **Paragraph removals** — delete entire `<w:p>` elements (multi-paragraph
+///    conditional blocks).  The `TextPlane` is re-extracted after this step
+///    because the paragraph indices shift once elements are gone.
+/// 2. **Block removals** — erase inline template tag text within paragraphs
+///    (single-paragraph conditionals, or mixed tag+content paragraphs).
+/// 3. **Offset adjustment** — recalculate variable replacement offsets to
+///    account for any text removed in step 2.
+/// 4. **Text replacements** — substitute `{{variable}}` placeholders with
+///    their resolved values.
 ///
 /// # Technical Debt
 ///
-/// This implementation uses double text-plane extraction for correctness. Future
-/// optimization (Phase 7+) could use single-pass rendering with real-time offset tracking.
+/// Steps 1–4 each re-extract the `TextPlane` independently, which means up to
+/// three XML parse passes per part.  This is correct but inefficient for very
+/// large documents.  A future single-pass rewrite (planned post-Phase 7) will
+/// eliminate the redundant passes.
 pub(crate) fn render_part(
     xml: &[u8],
     plan: &RenderPlan,
     text_plane: &TextPlane,
 ) -> Result<Vec<u8>> {
-    // Separate operations by type
     let text_replacements = plan.text_replacements();
     let block_removals = plan.block_removals();
+    let para_removals = plan.paragraph_removals();
 
-    // Apply block removals FIRST (remove template tags for conditionals)
-    let mut result = if !block_removals.is_empty() {
-        remove_paragraph_blocks(xml, &block_removals, text_plane)?
-    } else {
-        xml.to_vec()
-    };
+    // ── Step 1: paragraph-element removal ────────────────────────────────────
+    // Delete whole <w:p> elements for multi-paragraph conditional blocks.
+    // After this the XML has fewer elements, so we must re-extract the plane
+    // before running the inline passes.
+    let (mut result, working_plane): (Vec<u8>, std::borrow::Cow<TextPlane>) =
+        if !para_removals.is_empty() {
+            let xml_after = remove_paragraphs(xml, &para_removals)?;
+            let fresh_plane = crate::xml::text_plane::extract_text_plane(&xml_after)?;
+            (xml_after, std::borrow::Cow::Owned(fresh_plane))
+        } else {
+            (xml.to_vec(), std::borrow::Cow::Borrowed(text_plane))
+        };
 
-    // Adjust text replacement offsets if block removals occurred
+    // ── Step 2: inline block removal ─────────────────────────────────────────
+    // Erase template tag text within individual paragraphs.
+    if !block_removals.is_empty() {
+        result = remove_paragraph_blocks(&result, &block_removals, &working_plane)?;
+    }
+
+    // ── Steps 3–4: variable substitution ─────────────────────────────────────
     if !text_replacements.is_empty() {
-        let adjusted_replacements = if !block_removals.is_empty() {
-            adjust_replacement_offsets(&text_replacements, &block_removals)
+        // Compute cumulative text removed by paragraph removals, so we can shift
+        // the variable offsets (which were computed against the original text) to
+        // match the post-paragraph-removal text.
+        let para_text_removed: Vec<(usize, usize)> = if !para_removals.is_empty() {
+            text_plane
+                .boundaries
+                .iter()
+                .filter(|b| para_removals.contains(&b.index))
+                .map(|b| (b.text_start, b.text_end))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        // Combine paragraph-removal text ranges with block removals so a single
+        // pass over adjust_replacement_offsets shifts everything correctly.
+        let mut all_removals: Vec<(usize, usize)> = para_text_removed;
+        all_removals.extend_from_slice(&block_removals);
+        all_removals.sort_unstable_by_key(|r| r.0);
+
+        let adjusted_replacements = if !all_removals.is_empty() {
+            adjust_replacement_offsets(&text_replacements, &all_removals)
         } else {
             text_replacements.iter().map(|r| (*r).clone()).collect()
         };
 
-        // Extract fresh text plane and apply adjusted replacements
-        let updated_text_plane = crate::xml::text_plane::extract_text_plane(&result)?;
+        // Re-extract a fresh plane that reflects all prior removals.
+        let updated_plane = crate::xml::text_plane::extract_text_plane(&result)?;
         let adjusted_refs: Vec<&crate::engine::TextReplacement> =
             adjusted_replacements.iter().collect();
-        result = apply_text_replacements(
-            &result,
-            &adjusted_refs,
-            &updated_text_plane,
-            &plan.part_name,
-        )?;
+        result = apply_text_replacements(&result, &adjusted_refs, &updated_plane, &plan.part_name)?;
     }
 
     Ok(result)
@@ -143,5 +163,31 @@ mod tests {
 
         assert!(result_str.contains("this"), "Should contain 'this'");
         assert!(!result_str.contains("Keep"), "Should NOT contain 'Keep'");
+    }
+
+    #[test]
+    fn render_with_paragraph_removal() {
+        // Three paragraphs: tag, body, tag. Removing indices [0, 2] keeps only the body.
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% if x %}</w:t></w:r></w:p><w:p><w:r><w:t>Body text</w:t></w:r></w:p><w:p><w:r><w:t>{% endif %}</w:t></w:r></w:p></w:body></w:document>"#;
+        let text_plane = crate::xml::text_plane::extract_text_plane(xml).unwrap();
+
+        let mut plan = RenderPlan::new("test".to_string());
+        plan.add_paragraph_removal(vec![0, 2]);
+
+        let result = render_part(xml, &plan, &text_plane).unwrap();
+        let result_str = String::from_utf8_lossy(&result);
+
+        assert!(
+            result_str.contains("Body text"),
+            "Should keep body paragraph"
+        );
+        assert!(
+            !result_str.contains("{% if"),
+            "Should remove opening tag paragraph"
+        );
+        assert!(
+            !result_str.contains("{% endif"),
+            "Should remove closing tag paragraph"
+        );
     }
 }

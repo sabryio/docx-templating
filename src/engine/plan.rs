@@ -38,6 +38,17 @@ impl RenderPlan {
             .push(RenderOperation::BlockRemoval { start, end });
     }
 
+    /// Add a paragraph removal to the plan.
+    ///
+    /// `indices` are the 0-based document-order paragraph indices to delete
+    /// entirely from the XML, as returned by `TextPlane::paragraphs_in_range`.
+    pub fn add_paragraph_removal(&mut self, indices: Vec<usize>) {
+        if !indices.is_empty() {
+            self.operations
+                .push(RenderOperation::ParagraphRemoval { indices });
+        }
+    }
+
     /// Get all text replacements from the plan.
     pub fn text_replacements(&self) -> Vec<&TextReplacement> {
         self.operations
@@ -59,6 +70,26 @@ impl RenderPlan {
             })
             .collect()
     }
+
+    /// Get all paragraph removals from the plan as a flat, deduplicated, sorted
+    /// list of paragraph indices.
+    ///
+    /// Multiple `ParagraphRemoval` operations are merged here so the render layer
+    /// can pass a single sorted slice to `remove_paragraphs`.
+    pub fn paragraph_removals(&self) -> Vec<usize> {
+        let mut indices: Vec<usize> = self
+            .operations
+            .iter()
+            .filter_map(|op| match op {
+                RenderOperation::ParagraphRemoval { indices } => Some(indices.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
 }
 
 /// A render operation to apply to a document part.
@@ -67,12 +98,25 @@ pub enum RenderOperation {
     /// Replace text in the logical text plane.
     TextReplacement(TextReplacement),
 
-    /// Remove a block (paragraph-level) from the document.
+    /// Remove a contiguous text range within a single paragraph.
+    ///
+    /// Used for inline conditional tags whose opening/closing delimiters live
+    /// inside one `<w:p>` element.
     BlockRemoval {
         /// Start offset in logical text (inclusive).
         start: usize,
         /// End offset in logical text (exclusive).
         end: usize,
+    },
+
+    /// Remove entire `<w:p>` elements from the XML.
+    ///
+    /// Used when a conditional block spans paragraph boundaries so that tag
+    /// paragraphs and false-branch body paragraphs are deleted cleanly without
+    /// leaving empty lines.
+    ParagraphRemoval {
+        /// 0-based document-order paragraph indices to delete.
+        indices: Vec<usize>,
     },
 }
 
@@ -141,5 +185,29 @@ mod tests {
         assert_eq!(plan.operations.len(), 3);
         assert_eq!(plan.text_replacements().len(), 2);
         assert_eq!(plan.block_removals().len(), 1);
+    }
+
+    #[test]
+    fn add_paragraph_removal() {
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_paragraph_removal(vec![0, 2]);
+        assert_eq!(plan.operations.len(), 1);
+        assert_eq!(plan.paragraph_removals(), vec![0, 2]);
+    }
+
+    #[test]
+    fn paragraph_removals_are_deduplicated_and_sorted() {
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_paragraph_removal(vec![2, 0]);
+        plan.add_paragraph_removal(vec![0, 1]);
+        // After merge: [0, 0, 1, 2] → dedup+sort → [0, 1, 2]
+        assert_eq!(plan.paragraph_removals(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn add_paragraph_removal_ignores_empty_vec() {
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_paragraph_removal(vec![]);
+        assert_eq!(plan.operations.len(), 0);
     }
 }

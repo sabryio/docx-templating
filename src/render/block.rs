@@ -1,12 +1,161 @@
 //! Block-level rendering (block removal for conditionals).
 //!
-//! Handles removing inline text ranges when conditional blocks evaluate to false.
+//! Handles removing inline text ranges when conditional blocks evaluate to false,
+//! and removing entire `<w:p>` elements when a conditional spans paragraph boundaries.
 
 use crate::engine::TextReplacement;
+use crate::xml::names::is_w_element;
 use crate::xml::text_plane::TextPlane;
+use crate::xml::XmlError;
 use crate::Result;
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use quick_xml::Writer;
+use std::io::Cursor;
 
 use super::inline::apply_text_replacements;
+
+/// Remove entire `<w:p>` elements from XML by paragraph index.
+///
+/// Streams the XML event-by-event, suppressing all events that belong to
+/// paragraphs whose 0-based document-order index is listed in `indices`.
+/// All other events are forwarded unchanged, so the output is valid XML.
+///
+/// Paragraph nesting depth is tracked so that nested `<w:p>` elements (which
+/// are legal inside table cells) do not cause the outer suppression counter to
+/// lose its place.
+///
+/// # Parameters
+///
+/// - `xml`     — Raw XML bytes of the document part.
+/// - `indices` — **Sorted, deduplicated** list of paragraph indices to delete.
+///   (Use `RenderPlan::paragraph_removals()` which guarantees this.)
+///
+/// # Errors
+///
+/// Returns `XmlError::Malformed` if the XML is not well-formed.
+pub(crate) fn remove_paragraphs(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
+    if indices.is_empty() {
+        return Ok(xml.to_vec());
+    }
+
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = true;
+
+    let mut writer = Writer::new(Cursor::new(Vec::new()));
+
+    // Index of the next `<w:p>` we will encounter (document order, 0-based).
+    let mut para_counter: usize = 0;
+    // When Some(depth), we are suppressing events inside a paragraph that must
+    // be removed. `depth` tracks nested `<w:p>` elements so we correctly find
+    // the matching `</w:p>` close, not an inner one.
+    let mut suppressing: Option<usize> = None;
+    let mut buf = Vec::new();
+
+    loop {
+        let event = reader
+            .read_event_into(&mut buf)
+            .map_err(|source| XmlError::Malformed {
+                part: "paragraph removal".to_string(),
+                source,
+            })?;
+
+        match &event {
+            Event::Start(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "p") {
+                    if let Some(depth) = suppressing.as_mut() {
+                        // Nested <w:p> inside a suppressed paragraph — track depth.
+                        *depth += 1;
+                    } else if indices.contains(&para_counter) {
+                        // Start suppressing this paragraph.
+                        suppressing = Some(0);
+                        para_counter += 1;
+                        buf.clear();
+                        continue;
+                    } else {
+                        para_counter += 1;
+                    }
+                }
+
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "paragraph removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Empty(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                // A self-closing <w:p/> counts as a complete paragraph.
+                if is_w_element(name_str, "p") && suppressing.is_none() {
+                    // Not currently suppressing — check if this one should be removed.
+                    if indices.contains(&para_counter) {
+                        para_counter += 1;
+                        buf.clear();
+                        continue; // drop this event
+                    }
+                    para_counter += 1;
+                }
+                // If suppressing, a nested self-closing <w:p/> doesn't change depth.
+
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "paragraph removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::End(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "p") {
+                    match suppressing.as_mut() {
+                        Some(depth) if *depth > 0 => {
+                            // Close of a nested <w:p> — decrease depth, still suppressing.
+                            *depth -= 1;
+                        }
+                        Some(_) => {
+                            // Close of the outermost suppressed <w:p> — stop suppressing.
+                            suppressing = None;
+                            buf.clear();
+                            continue; // drop the closing tag too
+                        }
+                        None => {} // normal close — falls through to write below
+                    }
+                }
+
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "paragraph removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Eof => break,
+            other => {
+                if suppressing.is_none() {
+                    writer
+                        .write_event(other.clone())
+                        .map_err(|e| XmlError::Malformed {
+                            part: "paragraph removal".to_string(),
+                            source: e.into(),
+                        })?;
+                }
+            }
+        }
+
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
 
 /// Remove text blocks from XML based on removal ranges.
 ///
@@ -123,5 +272,67 @@ mod tests {
 
         let result = remove_paragraph_blocks(xml, &[], &text_plane).unwrap();
         assert_eq!(result, xml);
+    }
+
+    // ── remove_paragraphs ─────────────────────────────────────────────────────
+
+    #[test]
+    fn remove_first_paragraph() {
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Tag paragraph</w:t></w:r></w:p><w:p><w:r><w:t>Body text</w:t></w:r></w:p></w:body></w:document>"#;
+
+        let result = remove_paragraphs(xml, &[0]).unwrap();
+        let result_str = String::from_utf8_lossy(&result);
+
+        assert!(
+            result_str.contains("Body text"),
+            "Should keep second paragraph"
+        );
+        assert!(
+            !result_str.contains("Tag paragraph"),
+            "Should remove first paragraph"
+        );
+    }
+
+    #[test]
+    fn remove_middle_paragraph() {
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r><w:t>Remove me</w:t></w:r></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>"#;
+
+        let result = remove_paragraphs(xml, &[1]).unwrap();
+        let result_str = String::from_utf8_lossy(&result);
+
+        assert!(result_str.contains("Before"));
+        assert!(result_str.contains("After"));
+        assert!(!result_str.contains("Remove me"));
+    }
+
+    #[test]
+    fn remove_multiple_paragraphs() {
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% if x %}</w:t></w:r></w:p><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:p><w:r><w:t>{% endif %}</w:t></w:r></w:p></w:body></w:document>"#;
+
+        // When condition is false, remove all three paragraphs.
+        let result = remove_paragraphs(xml, &[0, 1, 2]).unwrap();
+        let result_str = String::from_utf8_lossy(&result);
+
+        assert!(
+            !result_str.contains("{% if"),
+            "Tag paragraph should be removed"
+        );
+        assert!(
+            !result_str.contains("Body"),
+            "Body paragraph should be removed"
+        );
+        assert!(
+            !result_str.contains("{% endif"),
+            "Endif paragraph should be removed"
+        );
+        // The <w:body> and document wrapper should still be present.
+        assert!(result_str.contains("<w:body>"));
+    }
+
+    #[test]
+    fn remove_paragraphs_empty_indices_returns_unchanged() {
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#;
+        let result = remove_paragraphs(xml, &[]).unwrap();
+        assert_eq!(result, xml.to_vec());
     }
 }
