@@ -124,3 +124,174 @@ fn write_part_rejects_path_traversal() {
         .to_string()
         .contains("unsupported ZIP entry"));
 }
+
+// ── Template rendering with conditionals ─────────────────────────────────────
+
+#[test]
+fn render_if_block_with_truthy_condition() {
+    use docx_templater::Template;
+    use serde_json::json;
+
+    let mut source = InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% if premium %}Premium content{% endif %}</w:t></w:r></w:p></w:body></w:document>"#;
+    source.add_part("word/document.xml", doc_xml.to_vec());
+
+    let template = common::template_from_source(source);
+    let rendered = template.render(json!({"premium": true})).unwrap();
+
+    // Extract document.xml from the rendered ZIP
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("Premium content"));
+}
+
+#[test]
+fn render_if_block_with_falsy_condition() {
+    use docx_templater::Template;
+    use serde_json::json;
+
+    let mut source = InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Keep {% if premium %}Premium content{% endif %} this</w:t></w:r></w:p></w:body></w:document>"#;
+    source.add_part("word/document.xml", doc_xml.to_vec());
+
+    let template = common::template_from_source(source);
+    let rendered = template.render(json!({"premium": false})).unwrap();
+
+    // Extract document.xml - should NOT contain the conditional content
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(!doc_xml.contains("Premium content"));
+    assert!(doc_xml.contains("Keep"));
+    assert!(doc_xml.contains("this"));
+}
+
+#[test]
+fn render_if_else_block() {
+    use docx_templater::Template;
+    use serde_json::json;
+
+    let mut source = InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% if vip %}VIP{% else %}Standard{% endif %}</w:t></w:r></w:p></w:body></w:document>"#;
+    source.add_part("word/document.xml", doc_xml.to_vec());
+
+    let template = common::template_from_source(source);
+
+    // Test with VIP = true
+    let rendered = template.render(json!({"vip": true})).unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("VIP"));
+    assert!(!doc_xml.contains("Standard"));
+
+    // Test with VIP = false
+    let rendered = template.render(json!({"vip": false})).unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(!doc_xml.contains("VIP"));
+    assert!(doc_xml.contains("Standard"));
+}
+
+#[test]
+fn render_nested_conditionals() {
+    use docx_templater::Template;
+    use serde_json::json;
+
+    let mut source = InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{% if active %}Active {% if premium %}Premium{% else %}Free{% endif %}{% endif %}</w:t></w:r></w:p></w:body></w:document>"#;
+    source.add_part("word/document.xml", doc_xml.to_vec());
+
+    let template = common::template_from_source(source);
+
+    // Active + Premium
+    let rendered = template
+        .render(json!({"active": true, "premium": true}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("Active"));
+    assert!(doc_xml.contains("Premium"));
+
+    // Active + Not Premium
+    let rendered = template
+        .render(json!({"active": true, "premium": false}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("Active"));
+    assert!(doc_xml.contains("Free"));
+
+    // Not Active
+    let rendered = template
+        .render(json!({"active": false, "premium": true}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(!doc_xml.contains("Active"));
+    assert!(!doc_xml.contains("Premium"));
+    assert!(!doc_xml.contains("Free"));
+}
+
+#[test]
+fn render_conditional_with_variable_substitution() {
+    use docx_templater::Template;
+    use serde_json::json;
+
+    let mut source = InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+
+    let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello {% if show_name %}{{name}}{% endif %}!</w:t></w:r></w:p></w:body></w:document>"#;
+    source.add_part("word/document.xml", doc_xml.to_vec());
+
+    let template = common::template_from_source(source);
+
+    // Show name
+    let rendered = template
+        .render(json!({"show_name": true, "name": "Ada"}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("Hello Ada!"));
+
+    // Don't show name
+    let rendered = template
+        .render(json!({"show_name": false, "name": "Ada"}))
+        .unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+    assert!(doc_xml.contains("Hello"));
+    assert!(!doc_xml.contains("Ada"));
+}

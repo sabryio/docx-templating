@@ -2,7 +2,7 @@
 
 use crate::context::Context;
 use crate::docx::parts::DOCUMENT;
-use crate::engine::{evaluate_to_plan, RenderPlan};
+use crate::engine::evaluate_to_plan;
 use crate::options::TemplateOptions;
 use crate::package::{PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter};
 use crate::rendered::RenderedDocument;
@@ -99,7 +99,7 @@ impl<S: PackageSource> Template<S> {
     /// 3. Extracts the text plane
     /// 4. Parses template syntax
     /// 5. Validates the AST
-    fn from_source(source: S) -> Result<Self> {
+    pub fn from_source(source: S) -> Result<Self> {
         // Validate package structure
         let part_names = source.part_names()?;
         crate::docx::validate_package(&part_names)?;
@@ -161,11 +161,11 @@ impl<S: PackageSource> Template<S> {
         // Evaluate AST to produce render plan
         let plan = evaluate_to_plan(&self.ast, &context, &self.options, DOCUMENT)?;
 
-        // Apply plan to XML
+        // Apply plan to XML using render layer
         let original_xml = self.source.read_part(DOCUMENT)?.ok_or_else(|| {
             crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_string())
         })?;
-        let modified_xml = apply_plan_to_xml(&original_xml, &plan, &self.text_plane)?;
+        let modified_xml = crate::render::render_part(&original_xml, &plan, &self.text_plane)?;
 
         // Create output package
         let mut output_bytes = Vec::new();
@@ -188,69 +188,6 @@ impl<S: PackageSource> Template<S> {
 
         Ok(RenderedDocument::new(output_bytes))
     }
-}
-
-/// Apply the render plan to XML.
-fn apply_plan_to_xml(xml: &[u8], plan: &RenderPlan, text_plane: &TextPlane) -> Result<Vec<u8>> {
-    use std::collections::HashMap;
-
-    // Convert offset-based replacements to node-based replacements
-    // The challenge: a single XML node might contain multiple replacements
-    // or a replacement might span multiple nodes. We need to compute the
-    // final text for each affected node.
-
-    // Group replacements by node
-    let mut node_texts: HashMap<usize, String> = HashMap::new();
-
-    // Start by getting the original text for each node
-    for (node_id, fragment) in text_plane.fragments.iter().enumerate() {
-        let original_text = &text_plane.text[fragment.start..fragment.end];
-        node_texts.insert(node_id, original_text.to_string());
-    }
-
-    // Apply each replacement to the affected nodes
-    for text_repl in &plan.replacements {
-        let nodes = text_plane.nodes_in_range(text_repl.start, text_repl.end);
-
-        for &node_id in &nodes {
-            // Find the fragment for this node
-            let fragment = &text_plane.fragments[node_id];
-
-            // Calculate the overlap between the replacement range and this fragment
-            let replace_start_in_text = text_repl.start.max(fragment.start);
-            let replace_end_in_text = text_repl.end.min(fragment.end);
-
-            // Convert to offsets within the node's text
-            let node_start_offset = replace_start_in_text - fragment.start;
-            let node_end_offset = replace_end_in_text - fragment.start;
-
-            // Get current node text
-            let current_text = node_texts.get(&node_id).unwrap();
-
-            // Build new text: prefix + replacement + suffix
-            let prefix = &current_text[..node_start_offset];
-            let suffix = &current_text[node_end_offset..];
-
-            // For multi-node replacements, we need to figure out which part of the
-            // replacement goes to this node. For Phase 5 MVP, we assume single-node
-            // replacements, so the entire replacement goes here.
-            let new_text = if nodes.len() == 1 {
-                format!("{}{}{}", prefix, text_repl.replacement, suffix)
-            } else {
-                // Multi-node case: just put the replacement in the first node, empty the rest
-                if node_id == nodes[0] {
-                    format!("{}{}{}", prefix, text_repl.replacement, suffix)
-                } else {
-                    String::new()
-                }
-            };
-
-            node_texts.insert(node_id, new_text);
-        }
-    }
-
-    // Apply replacements to XML using existing Phase 2 infrastructure
-    crate::xml::rewriter::apply_replacements(xml, &node_texts, &plan.part_name)
 }
 
 #[cfg(test)]

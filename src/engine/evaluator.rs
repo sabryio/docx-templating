@@ -4,7 +4,9 @@
 
 use crate::context::Context;
 use crate::engine::plan::{RenderPlan, TextReplacement};
-use crate::engine::{conversion::value_to_string, path::resolve_path, RenderError};
+use crate::engine::{
+    conversion::value_to_string, path::resolve_path, truthiness::is_truthy, RenderError,
+};
 use crate::options::{MissingValuePolicy, TemplateOptions};
 use crate::syntax::ast::{Expression, Node, Path};
 
@@ -13,14 +15,14 @@ use crate::syntax::ast::{Expression, Node, Path};
 /// Walks the AST nodes and resolves variable placeholders against the context,
 /// building a plan of text replacements.
 ///
-/// Phase 5 only handles Variable nodes. If/For blocks return errors.
+/// Phase 6 handles Variable and If nodes. For blocks are still unsupported.
 ///
 /// # Errors
 ///
 /// Returns error if:
 /// - A variable path cannot be resolved and policy is Error
 /// - A value cannot be converted to string
-/// - Unsupported node types (If, For) are encountered
+/// - Unsupported node types (For) are encountered
 pub fn evaluate_to_plan(
     ast: &[Node],
     context: &Context,
@@ -42,11 +44,8 @@ pub fn evaluate_to_plan(
                     replacement,
                 ));
             }
-            Node::If(_) => {
-                return Err(RenderError::UnsupportedBlockPlacement {
-                    message: "conditionals not yet supported (Phase 6)".to_string(),
-                }
-                .into());
+            Node::If(if_node) => {
+                evaluate_if_node(if_node, context, options, &mut plan)?;
             }
             Node::For(_) => {
                 return Err(RenderError::UnsupportedBlockPlacement {
@@ -92,6 +91,89 @@ fn evaluate_variable(
                     Ok(format!("{{{{{}}}}}", format_path(path)))
                 }
             }
+        }
+    }
+}
+
+/// Evaluate an if node and add appropriate operations to the plan.
+fn evaluate_if_node(
+    if_node: &crate::syntax::ast::IfNode,
+    context: &Context,
+    options: &TemplateOptions,
+    plan: &mut RenderPlan,
+) -> crate::Result<()> {
+    // Evaluate the condition expression
+    let condition_value = evaluate_condition(&if_node.condition, context)?;
+    let is_condition_true = is_truthy(&condition_value);
+
+    if is_condition_true {
+        // Evaluate then branch - recursively process nested nodes
+        for node in &if_node.then_branch {
+            evaluate_node_recursive(node, context, options, plan)?;
+        }
+    } else if let Some(else_branch) = &if_node.else_branch {
+        // Evaluate else branch if it exists
+        for node in else_branch {
+            evaluate_node_recursive(node, context, options, plan)?;
+        }
+    } else {
+        // Condition is false and no else branch - remove the block
+        plan.add_block_removal(if_node.span.start, if_node.span.end);
+    }
+
+    Ok(())
+}
+
+/// Recursively evaluate a single node (for nested blocks).
+fn evaluate_node_recursive(
+    node: &Node,
+    context: &Context,
+    options: &TemplateOptions,
+    plan: &mut RenderPlan,
+) -> crate::Result<()> {
+    match node {
+        Node::Text(_) => {
+            // Text nodes don't need replacement
+            Ok(())
+        }
+        Node::Variable(var_node) => {
+            let replacement = evaluate_variable(&var_node.expression, context, options)?;
+            plan.add_replacement(TextReplacement::new(
+                var_node.span.start,
+                var_node.span.end,
+                replacement,
+            ));
+            Ok(())
+        }
+        Node::If(if_node) => {
+            // Recursively evaluate nested if blocks
+            evaluate_if_node(if_node, context, options, plan)
+        }
+        Node::For(_) => Err(RenderError::UnsupportedBlockPlacement {
+            message: "loops not yet supported (Phase 7)".to_string(),
+        }
+        .into()),
+        Node::Comment(_) => {
+            // Comments are ignored
+            Ok(())
+        }
+    }
+}
+
+/// Evaluate a condition expression to a JSON value.
+fn evaluate_condition(
+    expression: &Expression,
+    context: &Context,
+) -> crate::Result<serde_json::Value> {
+    match expression {
+        Expression::Path(path) => {
+            let value = resolve_path(context.root(), path)?;
+            Ok(value.cloned().unwrap_or(serde_json::Value::Null))
+        }
+        Expression::Not(inner_expr) => {
+            let inner_value = evaluate_condition(inner_expr, context)?;
+            // Invert truthiness by evaluating and returning opposite boolean
+            Ok(serde_json::Value::Bool(!is_truthy(&inner_value)))
         }
     }
 }
@@ -152,10 +234,11 @@ mod tests {
 
         let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
 
-        assert_eq!(plan.replacements.len(), 1);
-        assert_eq!(plan.replacements[0].start, 0);
-        assert_eq!(plan.replacements[0].end, 8);
-        assert_eq!(plan.replacements[0].replacement, "Ada");
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].start, 0);
+        assert_eq!(replacements[0].end, 8);
+        assert_eq!(replacements[0].replacement, "Ada");
     }
 
     #[test]
@@ -172,7 +255,8 @@ mod tests {
 
         let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
 
-        assert_eq!(plan.replacements[0].replacement, "Grace");
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements[0].replacement, "Grace");
     }
 
     #[test]
@@ -193,7 +277,8 @@ mod tests {
 
         let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
 
-        assert_eq!(plan.replacements[0].replacement, "");
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements[0].replacement, "");
     }
 
     #[test]
@@ -205,7 +290,8 @@ mod tests {
 
         let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
 
-        assert_eq!(plan.replacements[0].replacement, "{{missing}}");
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements[0].replacement, "{{missing}}");
     }
 
     #[test]
@@ -219,15 +305,149 @@ mod tests {
 
         let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
 
-        assert_eq!(plan.replacements.len(), 0);
+        assert_eq!(plan.text_replacements().len(), 0);
     }
 
     #[test]
-    fn if_blocks_not_supported() {
+    fn if_block_with_truthy_condition() {
         let ast = vec![Node::If(crate::syntax::ast::IfNode {
             condition: Expression::Path(Path::field("active")),
-            then_branch: vec![],
+            then_branch: vec![make_var_node("name", 20, 28)],
             else_branch: None,
+            span: Span::new("test", 0, 40),
+        })];
+        let ctx = Context::from_json(json!({"active": true, "name": "Ada"}));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // Should evaluate the then branch
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].replacement, "Ada");
+    }
+
+    #[test]
+    fn if_block_with_falsy_condition_no_else() {
+        let ast = vec![Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Path(Path::field("active")),
+            then_branch: vec![make_var_node("name", 20, 28)],
+            else_branch: None,
+            span: Span::new("test", 0, 40),
+        })];
+        let ctx = Context::from_json(json!({"active": false, "name": "Ada"}));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // Should add block removal
+        let removals = plan.block_removals();
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0], (0, 40));
+    }
+
+    #[test]
+    fn if_else_with_truthy_condition() {
+        let ast = vec![Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Path(Path::field("premium")),
+            then_branch: vec![make_var_node("premium_msg", 20, 35)],
+            else_branch: Some(vec![make_var_node("standard_msg", 50, 66)]),
+            span: Span::new("test", 0, 80),
+        })];
+        let ctx = Context::from_json(json!({
+            "premium": true,
+            "premium_msg": "VIP",
+            "standard_msg": "Standard"
+        }));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // Should evaluate then branch only
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].replacement, "VIP");
+    }
+
+    #[test]
+    fn if_else_with_falsy_condition() {
+        let ast = vec![Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Path(Path::field("premium")),
+            then_branch: vec![make_var_node("premium_msg", 20, 35)],
+            else_branch: Some(vec![make_var_node("standard_msg", 50, 66)]),
+            span: Span::new("test", 0, 80),
+        })];
+        let ctx = Context::from_json(json!({
+            "premium": false,
+            "premium_msg": "VIP",
+            "standard_msg": "Standard"
+        }));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // Should evaluate else branch only
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].replacement, "Standard");
+    }
+
+    #[test]
+    fn if_with_not_expression() {
+        let ast = vec![Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Not(Box::new(Expression::Path(Path::field("disabled")))),
+            then_branch: vec![make_var_node("msg", 20, 27)],
+            else_branch: None,
+            span: Span::new("test", 0, 40),
+        })];
+        let ctx = Context::from_json(json!({"disabled": false, "msg": "Enabled"}));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // not(false) = true, should include then branch
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].replacement, "Enabled");
+    }
+
+    #[test]
+    fn nested_if_blocks() {
+        let inner_if = Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Path(Path::field("vip")),
+            then_branch: vec![make_var_node("vip_msg", 40, 51)],
+            else_branch: None,
+            span: Span::new("test", 30, 60),
+        });
+
+        let ast = vec![Node::If(crate::syntax::ast::IfNode {
+            condition: Expression::Path(Path::field("active")),
+            then_branch: vec![inner_if],
+            else_branch: None,
+            span: Span::new("test", 0, 70),
+        })];
+
+        let ctx = Context::from_json(json!({
+            "active": true,
+            "vip": true,
+            "vip_msg": "VIP Content"
+        }));
+        let opts = TemplateOptions::default();
+
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml").unwrap();
+
+        // Both conditions true, should evaluate innermost variable
+        let replacements = plan.text_replacements();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].replacement, "VIP Content");
+    }
+
+    #[test]
+    fn for_blocks_not_supported() {
+        let ast = vec![Node::For(crate::syntax::ast::ForNode {
+            item_name: "item".to_string(),
+            iterable: Expression::Path(Path::field("items")),
+            body: vec![],
             span: Span::new("test", 0, 10),
         })];
         let ctx = Context::from_json(json!({}));

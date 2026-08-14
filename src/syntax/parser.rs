@@ -185,7 +185,7 @@ fn block_if_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
         then_branch.push(node);
     }
 
-    let end_pos = input.len();
+    let end_pos = input.current_token_start();
 
     Ok(Node::If(IfNode {
         condition,
@@ -232,7 +232,7 @@ fn block_for_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
         body.push(node);
     }
 
-    let end_pos = input.len();
+    let end_pos = input.current_token_start();
 
     Ok(Node::For(ForNode {
         item_name,
