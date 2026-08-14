@@ -283,14 +283,7 @@ fn fixture_inline_split_run_placeholder() {
 }
 
 /// special-characters.docx: & in values must be XML-escaped in output.
-///
-/// IGNORED: Two-variable templates expose a library offset-shift bug — when the
-/// first replacement changes text length, the second replacement lands at the
-/// wrong position, overwriting paragraph content with the first value.  This is
-/// a known Phase 10 hardening item (inline offset recalculation after each
-/// replacement).  Re-enable once the rewriter is fixed.
 #[test]
-#[ignore = "known offset-shift bug in multi-variable same-document renders with & values"]
 fn fixture_inline_special_characters_are_escaped() {
     let bytes = common::load_fixture("inline/special-characters.docx");
     let ctx = common::load_fixture_json("inline/special-characters.json");
@@ -726,17 +719,7 @@ fn fixture_table_empty_loop_removes_template_rows_keeps_header() {
 }
 
 /// nested-cell-loop.docx: paragraph loop inside a table cell (nested loop).
-///
-/// IGNORED: Outer table-row loop duplicates the row and re-evaluates the inner
-/// `{% for item in order.items %}` paragraph loop.  The inner loop body
-/// resolves `item.name` against the row-expansion scope, but the current
-/// engine only passes the outer loop variable (`order`) into the row renderer —
-/// it does not chain the inner paragraph-loop scope through the outer row scope.
-/// Result: `item.name` resolves to the outer scope value instead of inner items.
-/// This is a known Phase 8/9 engine scope-chaining limitation.
-/// Re-enable once nested row + paragraph loop scope chaining is implemented.
 #[test]
-#[ignore = "known scope-chaining limitation: inner paragraph loop inside outer row loop"]
 fn fixture_table_nested_cell_loop_renders_inner_items() {
     let bytes = common::load_fixture("table/nested-cell-loop.docx");
     let ctx = common::load_fixture_json("table/nested-cell-loop.json");
@@ -850,15 +833,7 @@ fn fixture_table_conditional_row_table_structure_always_valid() {
 // invalid XML.  This is tested with a hand-crafted in-memory document.
 
 /// A for-block that straddles a table boundary must return an error, not panic.
-///
-/// IGNORED: The library currently panics (slice index out of bounds in
-/// `remove_paragraph_blocks`) instead of returning `Err` for this structurally
-/// invalid input.  The panic occurs because inline tag-removal offsets computed
-/// against the full document text are applied to the shorter extracted row
-/// fragment.  This is a known Phase 10 hardening item (bounds-check before
-/// `replace_range`).  Re-enable once the panic is converted to a proper error.
 #[test]
-#[ignore = "known panic: invalid row-fragment offset in remove_paragraph_blocks (Phase 10 hardening)"]
 fn table_invalid_placement_across_table_boundary_returns_error() {
     use serde_json::json;
 

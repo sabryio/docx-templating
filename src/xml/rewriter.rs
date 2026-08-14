@@ -9,7 +9,6 @@
 //!
 //! All replacement text is XML-escaped automatically.
 
-use crate::xml::escape::escape_text;
 use crate::xml::names::is_w_element;
 use crate::xml::text_plane::XmlNodeId;
 use crate::xml::XmlError;
@@ -131,6 +130,11 @@ fn build_node_index(xml: &[u8], part: &str) -> crate::Result<HashMap<XmlNodeId, 
 }
 
 /// Pass 2: Rewrite XML with replacements applied.
+///
+/// `node_counter` increments monotonically across all `<w:t>` elements in
+/// document order — matching the fragment-index key space used by
+/// `inline::apply_text_replacements` when it builds the `node_texts` map.
+/// There is **no per-paragraph reset** here.
 fn rewrite_with_replacements(
     xml: &[u8],
     replacements: &HashMap<XmlNodeId, String>,
@@ -151,18 +155,15 @@ fn rewrite_with_replacements(
                 let name = e.name();
                 let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
 
-                if is_w_element(name_str, "p") {
-                    node_counter = 0; // Reset at paragraph boundary
-                    writer
-                        .write_event(Event::Start(e.clone()))
-                        .map_err(std::io::Error::other)?;
-                } else if is_w_element(name_str, "t") {
+                if is_w_element(name_str, "t") {
                     in_text_node = true;
                     current_node_id = Some(node_counter);
 
                     // Check if this node has a replacement
                     if let Some(replacement) = replacements.get(&node_counter) {
-                        // Set xml:space="preserve" if replacement has leading/trailing whitespace
+                        // Set xml:space="preserve" if replacement has leading/trailing whitespace.
+                        // The replacement is already XML-escaped, so we decode it to check
+                        // the underlying text for whitespace.
                         let needs_preserve = replacement.starts_with(char::is_whitespace)
                             || replacement.ends_with(char::is_whitespace);
 
@@ -202,9 +203,10 @@ fn rewrite_with_replacements(
                 // If this node has a replacement, emit the replacement instead of original text
                 if let Some(node_id) = current_node_id {
                     if let Some(replacement) = replacements.get(&node_id) {
-                        let escaped = escape_text(replacement);
-                        // BytesText::from_escaped expects already-escaped text
-                        let text = BytesText::from_escaped(&escaped);
+                        // `replacement` is already XML-escaped by the caller (inline.rs
+                        // calls escape_text before inserting into node_texts).
+                        // Use from_escaped so quick-xml does NOT escape it a second time.
+                        let text = BytesText::from_escaped(replacement.as_str());
                         writer
                             .write_event(Event::Text(text))
                             .map_err(std::io::Error::other)?;
@@ -221,13 +223,6 @@ fn rewrite_with_replacements(
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
-
-                if is_w_element(name_str, "p") {
-                    node_counter = 0; // Reset at paragraph boundary
-                }
-
                 writer
                     .write_event(Event::Empty(e.clone()))
                     .map_err(std::io::Error::other)?;
@@ -321,6 +316,10 @@ mod tests {
     }
 
     // ── Escaping ──────────────────────────────────────────────────────────────
+    //
+    // `apply_replacements` treats values as already XML-escaped (the caller,
+    // `inline::apply_text_replacements`, runs escape_text before inserting into
+    // the node_texts map).  Direct callers must therefore pre-escape values.
 
     #[test]
     fn escape_special_characters() {
@@ -328,8 +327,12 @@ mod tests {
             <w:r><w:t>old</w:t></w:r>
         </w:p>"#;
 
+        // Pre-escape as inline.rs does before calling apply_replacements.
+        let raw = "<script>alert('XSS')</script>";
+        let escaped = crate::xml::escape::escape_text(raw);
+
         let mut replacements = HashMap::new();
-        replacements.insert(0, "<script>alert('XSS')</script>".to_string());
+        replacements.insert(0, escaped);
 
         let output = apply_replacements(xml, &replacements, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
@@ -345,8 +348,11 @@ mod tests {
             <w:r><w:t>old</w:t></w:r>
         </w:p>"#;
 
+        // Pre-escape as inline.rs does before calling apply_replacements.
+        let escaped = crate::xml::escape::escape_text("Ada & Co");
+
         let mut replacements = HashMap::new();
-        replacements.insert(0, "Ada & Co".to_string());
+        replacements.insert(0, escaped);
 
         let output = apply_replacements(xml, &replacements, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
@@ -403,10 +409,14 @@ mod tests {
         assert!(!output_str.contains(r#"xml:space="preserve""#));
     }
 
-    // ── Paragraph boundaries ──────────────────────────────────────────────────
+    // ── Document-sequential node IDs ─────────────────────────────────────────
+    //
+    // Node IDs are monotonically increasing across all <w:t> elements in
+    // document order.  There is NO per-paragraph reset.  This matches the
+    // fragment-index scheme used by inline::apply_text_replacements.
 
     #[test]
-    fn reset_node_counter_per_paragraph() {
+    fn node_ids_are_document_sequential() {
         let xml =
             br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
             <w:body>
@@ -415,15 +425,33 @@ mod tests {
             </w:body>
         </w:document>"#;
 
+        // Fragment 0 → first <w:t> ("p1n0"), fragment 1 → second <w:t> ("p2n0").
+        // Only fragment 0 is replaced; fragment 1 keeps its original text.
         let mut replacements = HashMap::new();
-        replacements.insert(0, "replaced".to_string());
+        replacements.insert(0, "first_replaced".to_string());
 
         let output = apply_replacements(xml, &replacements, "test").unwrap();
         let output_str = String::from_utf8(output).unwrap();
 
-        // Both paragraphs' node 0 should be replaced
-        let count = output_str.matches("replaced").count();
-        assert_eq!(count, 2);
+        assert!(
+            output_str.contains("first_replaced"),
+            "fragment 0 must be replaced"
+        );
+        assert!(output_str.contains("p2n0"), "fragment 1 must be unchanged");
+        assert!(
+            !output_str.contains("p1n0"),
+            "original fragment 0 text must be gone"
+        );
+
+        // Replace both independently.
+        let mut replacements2 = HashMap::new();
+        replacements2.insert(0, "A".to_string());
+        replacements2.insert(1, "B".to_string());
+
+        let output2 = apply_replacements(xml, &replacements2, "test").unwrap();
+        let output2_str = String::from_utf8(output2).unwrap();
+        assert!(output2_str.contains(">A<"), "fragment 0 → A");
+        assert!(output2_str.contains(">B<"), "fragment 1 → B");
     }
 
     // ── Error handling ────────────────────────────────────────────────────────

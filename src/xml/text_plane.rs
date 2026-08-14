@@ -125,15 +125,22 @@ impl TextPlane {
         });
     }
 
-    /// Return the node IDs that contribute to the character range `[start, end)`.
+    /// Return the fragment indices (positions in `self.fragments`) that
+    /// contribute to the character range `[start, end)`.
+    ///
+    /// Fragment indices are sequential across the entire document — they are
+    /// **not** paragraph-scoped.  The returned values are used as keys into
+    /// `apply_text_replacements`'s `node_texts` map and as node IDs by the
+    /// XML rewriter, both of which use the same document-sequential scheme.
     ///
     /// Used by the rewriter to determine which `<w:t>` nodes to modify when
     /// replacing a substring.
     pub fn nodes_in_range(&self, start: usize, end: usize) -> Vec<XmlNodeId> {
         self.fragments
             .iter()
-            .filter(|frag| frag.start < end && frag.end > start)
-            .map(|frag| frag.node_id)
+            .enumerate()
+            .filter(|(_, frag)| frag.start < end && frag.end > start)
+            .map(|(idx, _)| idx)
             .collect()
     }
 
@@ -399,19 +406,19 @@ mod tests {
     #[test]
     fn nodes_in_range_finds_overlapping_nodes() {
         let mut plane = TextPlane::new();
-        plane.append_text("hello", 0); // 0..5
-        plane.append_text(" ", 1); // 5..6
-        plane.append_text("world", 2); // 6..11
+        plane.append_text("hello", 0); // fragment 0, node_id 0, text 0..5
+        plane.append_text(" ", 1); // fragment 1, node_id 1, text 5..6
+        plane.append_text("world", 2); // fragment 2, node_id 2, text 6..11
 
-        // Range covers nodes 0 and 1
+        // Range covers fragments 0 and 1
         let nodes = plane.nodes_in_range(0, 6);
         assert_eq!(nodes, vec![0, 1]);
 
-        // Range covers only node 2
+        // Range covers only fragment 2
         let nodes = plane.nodes_in_range(6, 11);
         assert_eq!(nodes, vec![2]);
 
-        // Range covers all nodes
+        // Range covers all fragments
         let nodes = plane.nodes_in_range(0, 11);
         assert_eq!(nodes, vec![0, 1, 2]);
     }

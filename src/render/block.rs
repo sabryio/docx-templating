@@ -429,6 +429,24 @@ pub(crate) fn remove_paragraph_blocks(
     let mut result_text = text_plane.text.clone();
 
     for (start, end) in sorted_removals {
+        // Guard against out-of-bounds offsets.  This can happen when block-removal
+        // spans are computed against the full document text plane but applied to a
+        // shorter extracted row-fragment text plane (e.g. a for-block that straddles
+        // a table boundary).  Rather than panicking, return an error so callers can
+        // propagate a clean failure.
+        if end > result_text.len() || start > end {
+            return Err(crate::error::Error::Render(
+                crate::engine::RenderError::UnsupportedBlockPlacement {
+                    message: format!(
+                        "block removal range {}..{} is out of bounds for text of length {} \
+                         (for-block may cross a table boundary)",
+                        start,
+                        end,
+                        result_text.len()
+                    ),
+                },
+            ));
+        }
         result_text.replace_range(start..end, "");
     }
 

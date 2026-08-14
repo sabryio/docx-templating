@@ -130,6 +130,7 @@ fn apply_one_expansion(
         let text_replacements = iter_plan.text_replacements();
         let block_removals = iter_plan.block_removals();
         let para_removals = iter_plan.paragraph_removals();
+        let nested_loop_expansions = iter_plan.loop_expansions();
 
         let mut rendered = body_template_xml.clone();
 
@@ -147,6 +148,15 @@ fn apply_one_expansion(
             };
             use super::block::remove_paragraph_blocks;
             rendered = remove_paragraph_blocks(&rendered, &block_removals, &working_plane)?;
+        }
+
+        // Apply nested paragraph-loop expansions (e.g. a {% for %} inside a loop body).
+        // This must run after block/para removals so the paragraph indices in the
+        // nested LoopExpansion (which are fragment-relative) still line up, and
+        // before text replacements so the post-expansion plane is used for offsets.
+        if !nested_loop_expansions.is_empty() {
+            rendered =
+                apply_loop_expansions(&rendered, &nested_loop_expansions, options, part_name)?;
         }
 
         // Apply text replacements (variable substitution).
@@ -523,6 +533,7 @@ fn apply_one_row_expansion(
         let text_replacements = iter_plan.text_replacements();
         let block_removals = iter_plan.block_removals();
         let para_removals = iter_plan.paragraph_removals();
+        let nested_loop_expansions = iter_plan.loop_expansions();
         // Row removals inside a row body (nested table) are not supported in
         // Phase 8; they fall through to the paragraph/block path naturally.
 
@@ -552,6 +563,14 @@ fn apply_one_row_expansion(
             };
             use super::block::remove_paragraph_blocks;
             rendered = remove_paragraph_blocks(&rendered, &block_removals, &working_plane)?;
+        }
+
+        // Apply nested paragraph-loop expansions (e.g. a {% for %} inside a row body cell).
+        // Must run after block/para removals and before text replacements so the
+        // post-expansion TextPlane is used for offset adjustment below.
+        if !nested_loop_expansions.is_empty() {
+            rendered =
+                apply_loop_expansions(&rendered, &nested_loop_expansions, options, part_name)?;
         }
 
         if !text_replacements.is_empty() {
