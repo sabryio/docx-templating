@@ -19,7 +19,7 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
 - ✅ **Phase 8:** Table Loops and Nested Blocks
-- ✅ **Phase 10 (hardening):** Bug fixes, `LineBreakPolicy`
+- ✅ **Phase 10 (hardening):** Bug fixes, `LineBreakPolicy`, `preserve_whitespace`, decompression-bomb guard, panic-free library code, parser hardening
 - ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
 
 ## Features
@@ -34,6 +34,7 @@ This library is in early development. The API is not yet stable and features are
 - **Line break policy:** control how `\n` in a value is rendered — `InsertWordBreak` (default, emits `<w:br/>`) or `SplitParagraph` (produces separate `<w:p>` elements inheriting original formatting)
 - **Whitespace preservation:** `preserve_whitespace` option (default `true`) controls whether `xml:space="preserve"` is added to replacement `<w:t>` elements with leading/trailing spaces; set to `false` to let Word normalise edge whitespace itself
 - **Safe XML escaping:** All user text automatically escaped
+- **Decompression-bomb protection:** ZIP entries with declared uncompressed size > 100 MiB are rejected before decompression begins (`PackageError::EntrySizeExceeded`)
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
 
@@ -299,7 +300,7 @@ let template = Template::from_path("template.docx")?
 - `apply_table_row_loop_expansions()` in `loop_renderer.rs`: per-iteration row fragment rendering
 - `render_part` Step 0 runs paragraph expansion then row expansion; Step 1 handles row removals before paragraph removals
 
-### Phase 10 Hardening — LineBreakPolicy, preserve_whitespace, and Bug Fixes
+### Phase 10 Hardening — LineBreakPolicy, preserve_whitespace, Decompression Limit, and Panic-Free Code
 
 - **`LineBreakPolicy`** — controls how `\n` / `\r\n` in a resolved variable value is rendered:
   - `InsertWordBreak` (default): emits `<w:br w:type="textWrapping"/>` between segments within the same paragraph
@@ -309,6 +310,11 @@ let template = Template::from_path("template.docx")?
 - `paragraph_splitter.rs` — new module in `xml/`; `split_paragraph_at_newlines()` performs a single-pass scan to locate the target paragraph, capture its formatting bytes, and reconstruct N `<w:p>` elements
 - `rewriter.rs` extended: `emit_word_break_sequence()` handles the `InsertWordBreak` multi-segment path in-line during the existing event-replay rewriter pass
 - Bug fixed: `apply_one_expansion` previously used a fixed `iterations × body_paras` multiplier to compute the insert offset for template-paragraph removal — `SplitParagraph` can produce more paragraphs per iteration, so the multiplier was replaced with a real paragraph count from the rendered output
+- **Decompression-bomb protection:** `MAX_ENTRY_BYTES = 100 MiB` constant in `zip_source.rs`; `read_part` rejects any entry whose declared uncompressed size exceeds the limit before calling `read_to_end`; `PackageError::EntrySizeExceeded { name, size, limit }` carries all three values for actionable error messages
+- **Panic-free library code:** sole non-test `.unwrap()` in `render/inline.rs` replaced with `XmlError::NodeNotFound { node_id }` propagated via `?`; `XmlError::NodeNotFound` variant added to `src/xml/mod.rs`
+- **Parser hardening** in `src/syntax/parser.rs`:
+  - `digit1.map(|s| s.parse().unwrap())` → `dec_uint.map(PathSegment::Index)` — integer overflow now fails the parse cleanly; `dec_uint` from `winnow::ascii` is the idiomatic combinator for this
+  - `nth(1).unwrap()` → `nth(1).map_or(false, |c| c.is_alphanumeric() || c == '_')` — also fixes a latent bug where `._field` was misidentified as the current-item `.` accessor
 
 ## Architecture
 
@@ -331,9 +337,11 @@ src/
 ├── template.rs            # Template<S> orchestration and render()
 ├── context.rs             # Context and path resolution
 ├── package/               # ZIP/OPC package handling
+│   ├── mod.rs             # PackageError enum (MissingRequiredPart, UnsupportedEntry,
+│   │                      #   EntrySizeExceeded, MalformedArchive)
 │   ├── source.rs          # PackageSource trait
 │   ├── writer.rs          # PackageWriter trait
-│   ├── zip_source.rs      # ZipPackageSource
+│   ├── zip_source.rs      # ZipPackageSource; MAX_ENTRY_BYTES = 100 MiB limit
 │   ├── zip_writer.rs      # ZipPackageWriter
 │   ├── memory_source.rs   # InMemoryPackageSource
 │   └── validation.rs      # Path traversal guards

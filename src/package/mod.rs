@@ -47,8 +47,15 @@ pub enum PackageError {
     UnsupportedEntry(String),
 
     /// ZIP entry decompressed size exceeds the configured limit.
-    #[error("entry exceeds configured size limit: {0}")]
-    EntryTooLarge(String),
+    #[error("entry '{name}' decompressed size {size} bytes exceeds the {limit}-byte limit")]
+    EntrySizeExceeded {
+        /// The entry name that was too large.
+        name: String,
+        /// Reported uncompressed size of the entry.
+        size: u64,
+        /// The limit that was exceeded.
+        limit: u64,
+    },
 
     /// ZIP archive structure is invalid or unreadable.
     #[error("ZIP archive is malformed")]

@@ -9,6 +9,13 @@ use crate::package::validation::is_safe_part_name;
 use crate::package::{PackageError, PackageSource};
 use crate::Result;
 
+/// Maximum uncompressed size (in bytes) allowed per ZIP entry.
+///
+/// Entries whose declared uncompressed size exceeds this value are rejected
+/// before decompression begins, preventing decompression-bomb attacks.
+/// Current limit: 100 MiB.
+pub const MAX_ENTRY_BYTES: u64 = 100 * 1024 * 1024;
+
 /// A DOCX package backed by a ZIP archive.
 ///
 /// Constructed via [`from_path`], [`from_reader`], or [`from_bytes`].
@@ -96,7 +103,14 @@ impl PackageSource for ZipPackageSource {
     }
 
     fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        if !self.part_names.binary_search(&name.to_owned()).is_ok() {
+        self.read_part_with_limit(name, MAX_ENTRY_BYTES)
+    }
+}
+
+impl ZipPackageSource {
+    // Extracted so tests can supply a small limit without allocating 100 MiB.
+    fn read_part_with_limit(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        if self.part_names.binary_search(&name.to_owned()).is_err() {
             return Ok(None);
         }
 
@@ -106,6 +120,15 @@ impl PackageSource for ZipPackageSource {
         let mut entry = archive
             .by_name(name)
             .map_err(|_| PackageError::MalformedArchive)?;
+
+        if entry.size() > limit {
+            return Err(PackageError::EntrySizeExceeded {
+                name: name.to_owned(),
+                size: entry.size(),
+                limit,
+            }
+            .into());
+        }
 
         let mut buf = Vec::with_capacity(entry.size() as usize);
         entry.read_to_end(&mut buf)?;
@@ -187,5 +210,30 @@ mod tests {
         assert!(result.is_err());
         let msg = result.unwrap_err().to_string();
         assert!(msg.contains("malformed") || msg.contains("invalid DOCX"));
+    }
+
+    #[test]
+    fn read_part_within_size_limit_succeeds() {
+        let src = ZipPackageSource::from_bytes(build_minimal_docx()).unwrap();
+        assert!(src.read_part("word/document.xml").unwrap().is_some());
+    }
+
+    #[test]
+    fn read_part_exceeding_limit_returns_error() {
+        // Use a tiny limit (5 bytes) so the test doesn't need to allocate 100 MiB.
+        // word/document.xml contains b"<doc/>" (6 bytes uncompressed) — exceeds 5.
+        let src = ZipPackageSource::from_bytes(build_minimal_docx()).unwrap();
+        let err = src
+            .read_part_with_limit("word/document.xml", 5)
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("word/document.xml"),
+            "error should name the entry: {msg}"
+        );
+        assert!(
+            msg.contains("limit") || msg.contains("bytes"),
+            "error should describe the size violation: {msg}"
+        );
     }
 }

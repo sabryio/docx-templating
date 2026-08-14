@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase 10 Hardening — Decompression Limit Guard (Complete)
+
+- ✅ **`PackageError::EntrySizeExceeded { name, size, limit }`** replaces the former `EntryTooLarge(String)` in `src/package/mod.rs` — new struct variant carries the entry name, its declared uncompressed size, and the active limit for actionable error messages
+- ✅ **`MAX_ENTRY_BYTES: u64 = 100 × 1024 × 1024`** (100 MiB) public constant in `src/package/zip_source.rs` — rejects any ZIP entry whose declared uncompressed size exceeds this threshold before decompression begins, preventing decompression-bomb attacks
+- ✅ **`ZipPackageSource::read_part_with_limit(name, limit)`** private helper extracted from `read_part` — the limit check (`entry.size() > limit`) fires before `read_to_end`; `read_part` calls it with `MAX_ENTRY_BYTES`; tests inject a small limit (5 bytes) to exercise the error path without allocating 100 MiB
+- **Tests:** 2 new unit tests (`read_part_within_size_limit_succeeds`, `read_part_exceeding_limit_returns_error`); total **275 lib tests passing**
+
 ### Phase 10 Hardening — Panic-Free Library Code (Partial)
 
 - ✅ **`XmlError::NodeNotFound { node_id: usize }`** added to `src/xml/mod.rs` — new variant for the case where a replacement references a text node ID not present in the text plane (internal consistency guard)
