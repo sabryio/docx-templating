@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase 10 Hardening — Fix 3 Ignored Fixture Tests (Complete)
+
+- ✅ **Bug A — double-escaping of `&` in multi-variable renders** (`fixture_inline_special_characters_are_escaped`)
+  - `rewriter.rs` called `escape_text()` a second time on values that `inline.rs` had already escaped, producing `&amp;amp;` instead of `&amp;`
+  - `rewriter.rs` reset `node_counter` to 0 at each `<w:p>` boundary; `inline.rs` keyed its replacement map by sequential fragment index across the whole document — both paragraphs' first `<w:t>` got the same key so the second variable was never applied
+  - Fix: removed the second `escape_text()` call from `rewriter.rs` (callers pre-escape); removed the per-paragraph counter reset so the counter is monotonic document-wide; updated `TextPlane::nodes_in_range()` to return fragment indices (via `enumerate`) instead of paragraph-scoped `node_id` so both sides of the pipeline use the same key space
+- ✅ **Bug B — inner paragraph loop silently dropped inside outer row loop** (`fixture_table_nested_cell_loop_renders_inner_items`)
+  - `apply_one_row_expansion` (and `apply_one_expansion`) processed `text_replacements`, `block_removals`, and `para_removals` from each iteration plan but never called `apply_loop_expansions` on `iter_plan.loop_expansions()`
+  - The inner `{% for item in order.items %}` paragraph loop produced a `LoopExpansion` in the plan that was silently dropped every iteration
+  - Fix: inserted `apply_loop_expansions` call on any `nested_loop_expansions` from the iter plan, ordered after block/para removals and before text replacements in both `apply_one_expansion` and `apply_one_row_expansion`
+- ✅ **Bug C — panic instead of error on structurally invalid for-block placement** (`table_invalid_placement_across_table_boundary_returns_error`)
+  - `remove_paragraph_blocks` called `String::replace_range` with document-relative offsets against the shorter row-fragment text, causing a `range end index 48 out of range for slice of length 23` panic
+  - Fix: added a bounds guard before `replace_range` — returns `Err(RenderError::UnsupportedBlockPlacement)` when `end > text.len()` or `start > end`
+- All three `#[ignore]` attributes removed from `tests/fixture_tests.rs`
+- **Tests:** full suite now **346 passing, 0 failed, 0 ignored** (245 lib + 41 fixture + 44 integration + 16 doc)
+
 ### Test Fixture Hardening — Phases 1–8 (Complete)
 
 - ✅ `src/bin/gen_fixtures.rs` — reproducible fixture generator binary (`cargo run --bin gen-fixtures`) that writes all required `.docx`, `.xml`, and `.json` files to `tests/fixtures/`
@@ -23,10 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Tests: object array produces one paragraph per item in order; `<w:rPr>` bold property survives loop duplication; empty array removes loop paragraphs, surrounding text survives; `{{.}}` resolves for primitive arrays; multiple fields per item; non-array value returns `Err`
 - ✅ **Phase 8 table fixtures:** `table/simple-row-loop.docx`, `table/empty-loop.docx`, `table/nested-cell-loop.docx`, `table/conditional-row.docx` + `.json` files
   - Tests: multi-column row loop with header row preserved; `<w:tbl>` and `<w:tblPr>` survive rendering; cell count consistent per row; empty loop removes template rows, keeps header and table; **RowRemoval path via `{% if %}` spanning full `<w:tr>`** — truthy keeps conditional row, falsy removes it, table survives both; table structure valid in both conditional outcomes
-- ✅ **3 tests marked `#[ignore]`** with documented root causes (Phase 10 hardening items):
+- ✅ **3 tests previously marked `#[ignore]`** — all three root causes resolved in Phase 10 hardening (see above); all tests now pass
   - `fixture_inline_special_characters_are_escaped` — inline offset-shift bug when `&` in value changes text length between replacements
-  - `fixture_table_nested_cell_loop_renders_inner_items` — engine does not chain inner paragraph-loop scope through outer row-loop scope
-  - `table_invalid_placement_across_table_boundary_returns_error` — `remove_paragraph_blocks` panics instead of returning `Err` on invalid row-fragment offsets
+  - `fixture_table_nested_cell_loop_renders_inner_items` — engine did not chain inner paragraph-loop scope through outer row-loop scope
+  - `table_invalid_placement_across_table_boundary_returns_error` — `remove_paragraph_blocks` panicked instead of returning `Err` on invalid row-fragment offsets
 - **Tests:** 38 fixture tests passing, 3 ignored; full suite **343 passing, 0 failed** (245 lib + 38 fixture + 44 integration + 16 doc)
 
 ### Phase 8 — Table-Row Loops and Nested Blocks (Complete)
