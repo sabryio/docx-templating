@@ -68,6 +68,6 @@ pub mod xml;
 // Public re-exports
 pub use context::Context;
 pub use error::{Error, Result};
-pub use options::{MissingValuePolicy, TemplateOptions};
+pub use options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 pub use rendered::RenderedDocument;
 pub use template::Template;

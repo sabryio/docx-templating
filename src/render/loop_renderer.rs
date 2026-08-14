@@ -45,11 +45,16 @@ pub(crate) fn apply_loop_expansions(
     let mut index_offset: isize = 0;
 
     for expansion in expansions {
+        let before = count_paragraphs(&result);
         result = apply_one_expansion(&result, expansion, options, part_name, index_offset)?;
+        let after = count_paragraphs(&result);
 
         let removed = expansion.tag_para_indices.len() + expansion.body_para_indices.len();
-        let added = expansion.iterations.len() * expansion.body_para_indices.len();
-        index_offset += added as isize - removed as isize;
+        // Net change: use actual paragraph delta rather than assuming a fixed
+        // multiplier, since SplitParagraph can add more paragraphs per iteration.
+        let net = after as isize - before as isize;
+        let _ = removed; // kept in scope for documentation clarity
+        index_offset += net;
     }
 
     Ok(result)
@@ -185,8 +190,13 @@ fn apply_one_expansion(
 
             let adjusted_refs: Vec<&crate::engine::TextReplacement> =
                 adjusted_replacements.iter().collect();
-            rendered =
-                apply_text_replacements(&rendered, &adjusted_refs, &updated_plane, part_name)?;
+            rendered = apply_text_replacements(
+                &rendered,
+                &adjusted_refs,
+                &updated_plane,
+                options.line_break_policy,
+                part_name,
+            )?;
         }
 
         rendered_copies.extend_from_slice(&rendered);
@@ -207,8 +217,11 @@ fn apply_one_expansion(
     };
 
     // ── Step 4: remove tag + body template paragraphs ────────────────────────
-    // Account for the paragraphs we just inserted.
-    let added = expansion.iterations.len() * body_indices.len();
+    // Count the paragraphs actually inserted — SplitParagraph policy can
+    // produce more paragraphs per iteration than body_indices.len(), so
+    // we must count from the real rendered output rather than assuming a
+    // fixed multiplier.
+    let added = count_paragraphs(&rendered_copies);
     let mut remove_indices: Vec<usize> = tag_indices
         .iter()
         .chain(body_indices.iter())
@@ -218,6 +231,32 @@ fn apply_one_expansion(
     remove_indices.dedup();
 
     remove_paragraphs(&xml_after_insert, &remove_indices)
+}
+
+/// Count the number of `<w:p` opening tags in a rendered XML fragment.
+///
+/// Used to determine the actual number of paragraphs inserted by an iteration,
+/// which may exceed `body_para_indices.len()` when `SplitParagraph` policy
+/// produces additional paragraphs from a multi-line replacement value.
+fn count_paragraphs(xml: &[u8]) -> usize {
+    // A simple byte search is sufficient — we only need a count, not the
+    // structural positions, and w:p start tags are unambiguous in DOCX XML.
+    let marker = b"<w:p";
+    let mut count = 0;
+    let mut i = 0;
+    while i + marker.len() <= xml.len() {
+        if xml[i..].starts_with(marker) {
+            // Make sure it's a tag boundary: next byte is '>', ' ', or '/'
+            let next = xml.get(i + marker.len()).copied();
+            if matches!(next, Some(b'>') | Some(b' ') | Some(b'/')) {
+                count += 1;
+            }
+            i += marker.len();
+        } else {
+            i += 1;
+        }
+    }
+    count
 }
 
 /// Adjust text replacement offsets to account for removed text ranges.
@@ -597,8 +636,13 @@ fn apply_one_row_expansion(
 
             let adjusted_refs: Vec<&crate::engine::TextReplacement> =
                 adjusted_replacements.iter().collect();
-            rendered =
-                apply_text_replacements(&rendered, &adjusted_refs, &updated_plane, part_name)?;
+            rendered = apply_text_replacements(
+                &rendered,
+                &adjusted_refs,
+                &updated_plane,
+                options.line_break_policy,
+                part_name,
+            )?;
         }
 
         rendered_copies.extend_from_slice(&rendered);

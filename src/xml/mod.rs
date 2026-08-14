@@ -13,6 +13,7 @@
 pub mod escape;
 pub mod names;
 pub mod normalize;
+pub mod paragraph_splitter;
 pub mod rewriter;
 pub mod text_plane;
 

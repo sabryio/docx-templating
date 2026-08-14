@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 8 complete — Table-Row Loops and Nested Blocks)
+**Current Version:** 0.0.1 (Phase 8 complete — Table-Row Loops and Nested Blocks; Phase 10 hardening in progress)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -19,6 +19,7 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
 - ✅ **Phase 8:** Table Loops and Nested Blocks
+- ✅ **Phase 10 (hardening):** Bug fixes, `LineBreakPolicy`
 - ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
 
 ## Features
@@ -30,6 +31,7 @@ This library is in early development. The API is not yet stable and features are
 - **Multi-paragraph/row blocks:** tag lines on their own paragraphs or rows are deleted cleanly with no empty lines or rows left behind
 - **Conditional rows:** `{% if %}` aligned with a table row removes the row when false
 - **Nested blocks:** conditionals inside loop body cells, loops inside conditionals
+- **Line break policy:** control how `\n` in a value is rendered — `InsertWordBreak` (default, emits `<w:br/>`) or `SplitParagraph` (produces separate `<w:p>` elements inheriting original formatting)
 - **Safe XML escaping:** All user text automatically escaped
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
@@ -161,6 +163,40 @@ let template = Template::from_path("template.docx")?
     );
 ```
 
+### Line Break Policy
+
+Control how `\n` (or `\r\n`) characters in a resolved variable value are rendered. DOCX ignores literal newlines inside `<w:t>` elements, so the library converts them:
+
+```rust
+use docx_templater::{Template, TemplateOptions, LineBreakPolicy};
+
+// InsertWordBreak (default): emits <w:br w:type="textWrapping"/> between segments,
+// keeping everything in the same paragraph.
+let template = Template::from_path("template.docx")?
+    .with_options(
+        TemplateOptions::default()
+            .line_break_policy(LineBreakPolicy::InsertWordBreak)
+    );
+
+// SplitParagraph: splits the containing <w:p> into N separate paragraphs,
+// each inheriting the original paragraph and run formatting.
+let template = Template::from_path("template.docx")?
+    .with_options(
+        TemplateOptions::default()
+            .line_break_policy(LineBreakPolicy::SplitParagraph)
+    );
+```
+
+Both policies can be combined with `MissingValuePolicy`:
+
+```rust
+use docx_templater::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
+
+let options = TemplateOptions::default()
+    .missing_value_policy(MissingValuePolicy::Empty)
+    .line_break_policy(LineBreakPolicy::SplitParagraph);
+```
+
 ## What's Built
 
 ### Phase 1 — Package Foundation
@@ -243,6 +279,16 @@ let template = Template::from_path("template.docx")?
 - `apply_table_row_loop_expansions()` in `loop_renderer.rs`: per-iteration row fragment rendering
 - `render_part` Step 0 runs paragraph expansion then row expansion; Step 1 handles row removals before paragraph removals
 
+### Phase 10 Hardening — LineBreakPolicy and Bug Fixes
+
+- **`LineBreakPolicy`** — controls how `\n` / `\r\n` in a resolved variable value is rendered:
+  - `InsertWordBreak` (default): emits `<w:br w:type="textWrapping"/>` between segments within the same paragraph
+  - `SplitParagraph`: replaces the containing `<w:p>` with N separate paragraphs, each inheriting `<w:pPr>` and `<w:rPr>` from the original
+- `TemplateOptions::line_break_policy()` builder method; `LineBreakPolicy` publicly exported from `lib.rs`
+- `paragraph_splitter.rs` — new module in `xml/`; `split_paragraph_at_newlines()` performs a single-pass scan to locate the target paragraph, capture its formatting bytes, and reconstruct N `<w:p>` elements
+- `rewriter.rs` extended: `emit_word_break_sequence()` handles the `InsertWordBreak` multi-segment path in-line during the existing event-replay rewriter pass
+- Bug fixed: `apply_one_expansion` previously used a fixed `iterations × body_paras` multiplier to compute the insert offset for template-paragraph removal — `SplitParagraph` can produce more paragraphs per iteration, so the multiplier was replaced with a real paragraph count from the rendered output
+
 ## Architecture
 
 Four-layer separation of concerns:
@@ -258,7 +304,7 @@ Four-layer separation of concerns:
 src/
 ├── lib.rs                 # Public re-exports, crate docs
 ├── error.rs               # Top-level error types
-├── options.rs             # TemplateOptions, MissingValuePolicy
+├── options.rs             # TemplateOptions, MissingValuePolicy, LineBreakPolicy
 ├── rendered.rs            # RenderedDocument output wrapper
 ├── template.rs            # Template<S> orchestration and render()
 ├── context.rs             # Context and path resolution
@@ -277,7 +323,9 @@ src/
 │   ├── escape.rs          # XML escaping utilities
 │   ├── text_plane.rs      # TextPlane, TextFragment, ParagraphBoundary,
 │   │                      #   RowBoundary, paragraphs_in_range, rows_in_range
-│   ├── rewriter.rs        # apply_replacements() event-replay rewriter
+│   ├── rewriter.rs        # apply_replacements() event-replay rewriter;
+│   │                      #   InsertWordBreak newline handling
+│   ├── paragraph_splitter.rs # split_paragraph_at_newlines() for SplitParagraph
 │   └── normalize.rs       # Whitespace normalization stub
 ├── syntax/                # Template syntax parser
 │   ├── ast.rs             # AST node definitions

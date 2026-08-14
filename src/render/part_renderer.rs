@@ -128,7 +128,13 @@ pub(crate) fn render_part(
         let updated_plane = crate::xml::text_plane::extract_text_plane(&result)?;
         let adjusted_refs: Vec<&crate::engine::TextReplacement> =
             adjusted_replacements.iter().collect();
-        result = apply_text_replacements(&result, &adjusted_refs, &updated_plane, &plan.part_name)?;
+        result = apply_text_replacements(
+            &result,
+            &adjusted_refs,
+            &updated_plane,
+            options.line_break_policy,
+            &plan.part_name,
+        )?;
     }
 
     Ok(result)

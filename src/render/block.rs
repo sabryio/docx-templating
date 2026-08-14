@@ -7,6 +7,7 @@
 //! splicing expanded paragraphs back into the document.
 
 use crate::engine::TextReplacement;
+use crate::options::LineBreakPolicy;
 use crate::xml::names::is_w_element;
 use crate::xml::text_plane::TextPlane;
 use crate::xml::XmlError;
@@ -459,7 +460,13 @@ pub(crate) fn remove_paragraph_blocks(
     let replacement_refs = vec![&replacement];
 
     // Delegate to inline text replacement infrastructure
-    apply_text_replacements(xml, &replacement_refs, text_plane, "block removal")
+    apply_text_replacements(
+        xml,
+        &replacement_refs,
+        text_plane,
+        LineBreakPolicy::InsertWordBreak,
+        "block removal",
+    )
 }
 
 #[cfg(test)]

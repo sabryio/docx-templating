@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### LineBreakPolicy — Newline Handling in Variable Values (Complete)
+
+- ✅ `LineBreakPolicy` enum added to `src/options.rs` with two variants:
+  - `InsertWordBreak` (default) — splits a multi-line value within the same `<w:p>` by emitting `<w:br w:type="textWrapping"/>` between segments
+  - `SplitParagraph` — replaces the containing `<w:p>` with N separate paragraphs, each inheriting the original `<w:pPr>` and `<w:rPr>`
+- ✅ `TemplateOptions::line_break_policy()` builder method; `Default` is `InsertWordBreak`
+- ✅ `LineBreakPolicy` publicly re-exported from `lib.rs`
+- ✅ `\r\n` normalised to `\n` before splitting in both policies
+- ✅ All replacement text remains XML-escaped; escaping contract unchanged across both policies
+- ✅ **`InsertWordBreak` implementation** in `src/xml/rewriter.rs`:
+  - `apply_replacements` / `rewrite_with_replacements` gain a `LineBreakPolicy` parameter
+  - Multi-line values suppress the original `<w:t>` start tag; `emit_word_break_sequence` emits interleaved `<w:t>…</w:t><w:br/>…<w:t>` groups in a single XML pass
+  - `xml:space="preserve"` set per-segment when the segment has leading or trailing whitespace
+- ✅ **`SplitParagraph` implementation** — new `src/xml/paragraph_splitter.rs`:
+  - `split_paragraph_at_newlines(xml, node_id, replacement, part)` — single-pass scan locates the `<w:p>` containing the target `<w:t>` (by document-sequential node counter), captures raw `<w:pPr>` and `<w:rPr>` bytes, then reconstructs N `<w:p>` elements via `emit_paragraph`
+  - `para_depth` decremented on every End event (not just `</w:p>`) — fix for depth tracker that previously never reached zero
+  - `<w:t>` nodes in paragraphs preceding the target paragraph are counted during `Scanning` phase to keep the node counter document-sequential
+- ✅ **`SplitParagraph` dispatch** in `src/render/inline.rs`:
+  - `apply_text_replacements` gains `LineBreakPolicy` parameter
+  - `partition_multiline_nodes` separates multi-line node texts: writes first segment to the rewrite map (keeps XML well-formed during the rewriter pass), pushes full escaped value to `split_nodes`
+  - Post-rewrite pass calls `split_paragraph_at_newlines` for each split node in descending node-ID order so earlier paragraphs are not disturbed by later splits
+- ✅ **`LineBreakPolicy` threaded through render pipeline**:
+  - `src/render/part_renderer.rs` — passes `options.line_break_policy` to `apply_text_replacements`
+  - `src/render/loop_renderer.rs` — both `apply_one_expansion` and `apply_one_row_expansion` pass `options.line_break_policy`; `block.rs` call site uses `LineBreakPolicy::InsertWordBreak` (block tag removal never produces user values with newlines)
+- ✅ **Bug fix — `SplitParagraph` inside loops produced wrong output for iterations 2+**:
+  - `apply_one_expansion` computed `added = iterations.len() × body_para_indices.len()` when calculating which template paragraphs to remove after insertion; `SplitParagraph` produces more paragraphs per iteration than the body template, so the remove step used the wrong offset and deleted rendered output instead of template paragraphs
+  - Fix: added `count_paragraphs(xml)` helper that counts actual `<w:p` start tags in `rendered_copies`; `apply_one_expansion` now uses the real inserted count; `apply_loop_expansions` index-offset update uses before/after paragraph delta
+- **Tests — 30 new unit tests:**
+  - `options.rs` (5): default policy, builder methods, composability
+  - `rewriter.rs` (10): single/multi node replace, escaping, whitespace preservation, document-sequential node IDs, `InsertWordBreak` two/three lines, CRLF normalisation, no-newline unchanged path
+  - `paragraph_splitter.rs` (9): two/three-line split, CRLF, `<w:pPr>` inheritance, `<w:rPr>` inheritance, surrounding paragraphs preserved, empty segment, unknown node error, single-segment passthrough
+  - `inline.rs` (6): simple replacement, `InsertWordBreak` with/without newline, CRLF, `SplitParagraph` two/three lines, no-newline stays single, surrounding paragraphs preserved
+- **Tests — 35 new integration tests** in `tests/line_break_policy.rs`:
+  - Default policy is `InsertWordBreak`
+  - `InsertWordBreak`: two/three lines, CRLF, no newline, empty mid-segment, value-only newlines, adjacent literal text, XML escaping per segment, multiple variables in paragraph, truthy/falsy conditional, loop body
+  - `SplitParagraph`: two/three lines, CRLF, no newline, empty segment produces empty paragraph, surrounding paragraphs preserved, multiple variables (only multiline splits), XML escaping, truthy/falsy conditional, loop body
+  - Policy-independent: identical output for single-line values, `MissingValuePolicy::Empty` with both policies, trailing/leading newline edge cases, numeric/boolean value smoke tests, regression — existing replacement unaffected, XML escaping unaffected by policy
+- **Total tests: 404 passing, 0 failed, 0 ignored** (268 lib + 41 fixture + 44 integration + 35 line-break integration + 16 doc)
+
 ### Phase 10 Hardening — Fix 3 Ignored Fixture Tests (Complete)
 
 - ✅ **Bug A — double-escaping of `&` in multi-variable renders** (`fixture_inline_special_characters_are_escaped`)
