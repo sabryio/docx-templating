@@ -424,3 +424,346 @@ mod tests {
         }
     }
 }
+
+// ── Table-row loop expansion ──────────────────────────────────────────────────
+
+/// Apply all table-row loop expansions in a render plan to the given XML bytes.
+///
+/// Mirrors `apply_loop_expansions` at the `<w:tr>` level.  Expansions are
+/// applied sequentially in document order with a running `index_offset` that
+/// accounts for the net row count change after each expansion.
+///
+/// # Errors
+///
+/// Returns an error if XML is malformed or if per-iteration rendering fails.
+pub(crate) fn apply_table_row_loop_expansions(
+    xml: &[u8],
+    expansions: &[&crate::engine::TableRowLoopExpansion],
+    options: &TemplateOptions,
+    part_name: &str,
+) -> Result<Vec<u8>> {
+    let mut result = xml.to_vec();
+    let mut index_offset: isize = 0;
+
+    for expansion in expansions {
+        result = apply_one_row_expansion(&result, expansion, options, part_name, index_offset)?;
+
+        let removed = expansion.tag_row_indices.len() + expansion.body_row_indices.len();
+        let added = expansion.iterations.len() * expansion.body_row_indices.len();
+        index_offset += added as isize - removed as isize;
+    }
+
+    Ok(result)
+}
+
+fn apply_one_row_expansion(
+    xml: &[u8],
+    expansion: &crate::engine::TableRowLoopExpansion,
+    options: &TemplateOptions,
+    part_name: &str,
+    index_offset: isize,
+) -> Result<Vec<u8>> {
+    use super::block::{extract_rows_xml, insert_rows, remove_rows};
+
+    // Adjust stored row indices for shifts from prior expansions.
+    let tag_indices: Vec<usize> = expansion
+        .tag_row_indices
+        .iter()
+        .map(|&i| (i as isize + index_offset) as usize)
+        .collect();
+
+    let body_indices: Vec<usize> = expansion
+        .body_row_indices
+        .iter()
+        .map(|&i| (i as isize + index_offset) as usize)
+        .collect();
+
+    if expansion.iterations.is_empty() {
+        // Empty array — remove all tag + body rows.
+        let mut all: Vec<usize> = tag_indices
+            .iter()
+            .chain(body_indices.iter())
+            .copied()
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        return remove_rows(xml, &all);
+    }
+
+    // ── Step 1: extract the body template row XML fragment ────────────────────
+    // Deduplicate body_indices because the same-row case produces tag and body
+    // indices that overlap.
+    let mut unique_body_indices = body_indices.clone();
+    unique_body_indices.sort_unstable();
+    unique_body_indices.dedup();
+
+    let body_template_xml = extract_rows_xml(xml, &unique_body_indices)?;
+
+    // ── Step 2: render each iteration against the fragment ────────────────────
+    let mut rendered_copies: Vec<u8> = Vec::new();
+
+    let empty_ctx = Context::from_json(serde_json::Value::Object(serde_json::Map::new()));
+
+    for iteration in &expansion.iterations {
+        if body_template_xml.is_empty() {
+            continue;
+        }
+
+        let scope = EvalScope::for_item(&empty_ctx, &iteration.item_name, &iteration.item_value);
+        let fragment_plane = extract_text_plane(&body_template_xml)?;
+
+        let iter_plan = evaluate_to_plan_with_scope(
+            &iteration.body_ast,
+            &scope,
+            options,
+            part_name,
+            &fragment_plane,
+        )?;
+
+        let text_replacements = iter_plan.text_replacements();
+        let block_removals = iter_plan.block_removals();
+        let para_removals = iter_plan.paragraph_removals();
+        // Row removals inside a row body (nested table) are not supported in
+        // Phase 8; they fall through to the paragraph/block path naturally.
+
+        // Merge in the inline tag-text removals (same-row case).  These strip
+        // the `{% for %}` and `{% endfor %}` text from every cloned row copy.
+        // They are pre-computed by the evaluator as fragment-relative spans.
+        let block_removals: Vec<(usize, usize)> = if !expansion.inline_tag_removals.is_empty() {
+            let mut combined = block_removals;
+            combined.extend_from_slice(&expansion.inline_tag_removals);
+            combined.sort_unstable_by_key(|r| r.0);
+            combined
+        } else {
+            block_removals
+        };
+
+        let mut rendered = body_template_xml.clone();
+
+        if !para_removals.is_empty() {
+            rendered = remove_paragraphs(&rendered, &para_removals)?;
+        }
+
+        if !block_removals.is_empty() {
+            let working_plane = if para_removals.is_empty() {
+                fragment_plane.clone()
+            } else {
+                extract_text_plane(&rendered)?
+            };
+            use super::block::remove_paragraph_blocks;
+            rendered = remove_paragraph_blocks(&rendered, &block_removals, &working_plane)?;
+        }
+
+        if !text_replacements.is_empty() {
+            let updated_plane = extract_text_plane(&rendered)?;
+
+            let all_removals: Vec<(usize, usize)> = {
+                let para_text: Vec<(usize, usize)> = fragment_plane
+                    .boundaries
+                    .iter()
+                    .filter(|b| para_removals.contains(&b.index))
+                    .map(|b| (b.text_start, b.text_end))
+                    .collect();
+                let mut combined = para_text;
+                combined.extend_from_slice(&block_removals);
+                combined.sort_unstable_by_key(|r| r.0);
+                combined
+            };
+
+            let adjusted_replacements = if !all_removals.is_empty() {
+                adjust_row_replacement_offsets(&text_replacements, &all_removals)
+            } else {
+                text_replacements.iter().map(|r| (*r).clone()).collect()
+            };
+
+            let adjusted_refs: Vec<&crate::engine::TextReplacement> =
+                adjusted_replacements.iter().collect();
+            rendered =
+                apply_text_replacements(&rendered, &adjusted_refs, &updated_plane, part_name)?;
+        }
+
+        rendered_copies.extend_from_slice(&rendered);
+    }
+
+    // ── Step 3: insert rendered copies before the first template row ──────────
+    let first_template_row = tag_indices
+        .iter()
+        .chain(unique_body_indices.iter())
+        .copied()
+        .min()
+        .unwrap_or(0);
+
+    let xml_after_insert = if rendered_copies.is_empty() {
+        xml.to_vec()
+    } else {
+        insert_rows(xml, first_template_row, &rendered_copies)?
+    };
+
+    // ── Step 4: remove tag + body template rows ───────────────────────────────
+    let added = expansion.iterations.len() * unique_body_indices.len();
+    let mut remove_indices: Vec<usize> = tag_indices
+        .iter()
+        .chain(unique_body_indices.iter())
+        .map(|&i| i + added)
+        .collect();
+    remove_indices.sort_unstable();
+    remove_indices.dedup();
+
+    remove_rows(&xml_after_insert, &remove_indices)
+}
+
+/// Adjust text replacement offsets to account for removed text ranges inside a
+/// row body fragment.
+///
+/// Separate from the paragraph-loop version in `loop_renderer` because the two
+/// operate on different state; keeping them distinct avoids cross-contamination.
+fn adjust_row_replacement_offsets(
+    replacements: &[&crate::engine::TextReplacement],
+    removals: &[(usize, usize)],
+) -> Vec<crate::engine::TextReplacement> {
+    use crate::engine::TextReplacement;
+
+    replacements
+        .iter()
+        .map(|r| {
+            let mut shift: usize = 0;
+            for &(rem_start, rem_end) in removals {
+                if rem_end <= r.start {
+                    shift += rem_end - rem_start;
+                } else if rem_start < r.start {
+                    shift += r.start - rem_start;
+                }
+            }
+            TextReplacement::new(r.start - shift, r.end - shift, r.replacement.clone())
+        })
+        .collect()
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod row_expansion_tests {
+    use super::*;
+    use crate::engine::{LoopIteration, TableRowLoopExpansion};
+    use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
+    use crate::syntax::Span;
+    use serde_json::json;
+
+    fn make_var(path_str: &str, start: usize, end: usize) -> Node {
+        let segments = path_str
+            .split('.')
+            .map(|s| PathSegment::Field(s.to_string()))
+            .collect();
+        Node::Variable(VariableNode {
+            expression: Expression::Path(Path::new(segments)),
+            span: Span::new("test", start, end),
+        })
+    }
+
+    /// Table with one template row: tag row (row 0) + body row (row 1) + endfor row (row 2).
+    fn three_row_loop_table() -> Vec<u8> {
+        br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>{% for item in items %}</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>{{item.name}}</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#.to_vec()
+    }
+
+    #[test]
+    fn expand_two_items_multi_row() {
+        let xml = three_row_loop_table();
+        // Body fragment text is "{{item.name}}" — 13 chars, 0-relative.
+        let body_ast = vec![make_var("item.name", 0, 13)];
+        let expansion = TableRowLoopExpansion {
+            tag_row_indices: vec![0, 2],
+            body_row_indices: vec![1],
+            iterations: vec![
+                LoopIteration {
+                    item_value: json!({"name": "Keyboard"}),
+                    item_name: "item".to_string(),
+                    body_ast: body_ast.clone(),
+                },
+                LoopIteration {
+                    item_value: json!({"name": "Mouse"}),
+                    item_name: "item".to_string(),
+                    body_ast: body_ast.clone(),
+                },
+            ],
+            inline_tag_removals: vec![],
+        };
+
+        let opts = TemplateOptions::default();
+        let result =
+            apply_table_row_loop_expansions(&xml, &[&expansion], &opts, "word/document.xml")
+                .unwrap();
+        let s = String::from_utf8_lossy(&result);
+
+        assert!(s.contains("Keyboard"), "first item should appear");
+        assert!(s.contains("Mouse"), "second item should appear");
+        assert!(!s.contains("{% for"), "tag row should be gone");
+        assert!(!s.contains("{% endfor"), "endfor row should be gone");
+        assert!(
+            !s.contains("{{item.name}}"),
+            "placeholder should be replaced"
+        );
+        assert!(
+            s.find("Keyboard").unwrap() < s.find("Mouse").unwrap(),
+            "items should be in array order"
+        );
+    }
+
+    #[test]
+    fn empty_array_removes_all_rows() {
+        let xml = three_row_loop_table();
+        let expansion = TableRowLoopExpansion {
+            tag_row_indices: vec![0, 2],
+            body_row_indices: vec![1],
+            iterations: vec![],
+            inline_tag_removals: vec![],
+        };
+        let opts = TemplateOptions::default();
+        let result =
+            apply_table_row_loop_expansions(&xml, &[&expansion], &opts, "word/document.xml")
+                .unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(!s.contains("{% for"));
+        assert!(!s.contains("{{item.name}}"));
+        // Table wrapper should still be present (not corrupt).
+        assert!(s.contains("<w:tbl>") || s.contains("w:tbl"));
+    }
+
+    #[test]
+    fn same_row_case_produces_cloned_rows() {
+        // When tag_row == body_row the renderer must still clone the row once
+        // per iteration and remove the original.  The body_ast here is empty
+        // (no substitutions) to avoid span-alignment complexity — the real
+        // variable-substitution path for same-row is exercised end-to-end by
+        // the integration test `table_loop_two_items`.
+        let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>template</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#;
+        let expansion = TableRowLoopExpansion {
+            tag_row_indices: vec![0],
+            body_row_indices: vec![0],
+            iterations: vec![
+                LoopIteration {
+                    item_value: json!({"name": "A"}),
+                    item_name: "item".to_string(),
+                    body_ast: vec![],
+                },
+                LoopIteration {
+                    item_value: json!({"name": "B"}),
+                    item_name: "item".to_string(),
+                    body_ast: vec![],
+                },
+            ],
+            inline_tag_removals: vec![],
+        };
+        let opts = TemplateOptions::default();
+        let result =
+            apply_table_row_loop_expansions(xml, &[&expansion], &opts, "word/document.xml")
+                .unwrap();
+        let s = String::from_utf8_lossy(&result);
+        // The template row text appears twice (once per iteration) and the
+        // original template row is removed, so exactly 2 copies exist.
+        assert_eq!(
+            s.matches("template").count(),
+            2,
+            "body row must be cloned once per iteration"
+        );
+    }
+}

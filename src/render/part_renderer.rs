@@ -9,20 +9,19 @@ use crate::xml::text_plane::TextPlane;
 use crate::Result;
 
 use super::{
-    block::{remove_paragraph_blocks, remove_paragraphs},
+    block::{remove_paragraph_blocks, remove_paragraphs, remove_rows},
     inline::apply_text_replacements,
-    loop_renderer::apply_loop_expansions,
+    loop_renderer::{apply_loop_expansions, apply_table_row_loop_expansions},
 };
 
 /// Render a document part by applying the render plan.
 ///
 /// # Order of Operations
 ///
-/// 0. **Loop expansions** — duplicate body paragraphs once per array element,
-///    apply per-iteration variable substitution, remove tag/template paragraphs.
-///    Re-extracts `TextPlane` after this step because the paragraph count changes.
-/// 1. **Paragraph removals** — delete entire `<w:p>` elements (multi-paragraph
-///    conditional blocks).
+/// 0. **Loop expansions** — paragraph loops then table-row loops.  Both change
+///    element counts so a fresh `TextPlane` is extracted after this step.
+/// 1. **Paragraph/row removals** — delete entire `<w:p>` or `<w:tr>` elements
+///    (multi-paragraph/row conditional blocks).
 /// 2. **Block removals** — erase inline template tag text within paragraphs
 ///    (single-paragraph conditionals, or mixed tag+content paragraphs).
 /// 3. **Offset adjustment** — recalculate variable replacement offsets to
@@ -36,13 +35,26 @@ pub(crate) fn render_part(
     options: &TemplateOptions,
 ) -> Result<Vec<u8>> {
     let loop_expansions = plan.loop_expansions();
+    let row_loop_expansions = plan.table_row_loop_expansions();
 
     // ── Step 0: loop expansion ────────────────────────────────────────────────
-    // Must run before all other operations because it changes the paragraph
-    // count, invalidating any stored paragraph indices.
+    // Paragraph loops run first, then row loops. Both change element counts so
+    // we re-extract TextPlane once after both complete.
     let (result, working_plane): (Vec<u8>, std::borrow::Cow<TextPlane>) =
-        if !loop_expansions.is_empty() {
-            let xml_after = apply_loop_expansions(xml, &loop_expansions, options, &plan.part_name)?;
+        if !loop_expansions.is_empty() || !row_loop_expansions.is_empty() {
+            let mut xml_after = xml.to_vec();
+            if !loop_expansions.is_empty() {
+                xml_after =
+                    apply_loop_expansions(&xml_after, &loop_expansions, options, &plan.part_name)?;
+            }
+            if !row_loop_expansions.is_empty() {
+                xml_after = apply_table_row_loop_expansions(
+                    &xml_after,
+                    &row_loop_expansions,
+                    options,
+                    &plan.part_name,
+                )?;
+            }
             let fresh_plane = crate::xml::text_plane::extract_text_plane(&xml_after)?;
             (xml_after, std::borrow::Cow::Owned(fresh_plane))
         } else {
@@ -52,11 +64,20 @@ pub(crate) fn render_part(
     let text_replacements = plan.text_replacements();
     let block_removals = plan.block_removals();
     let para_removals = plan.paragraph_removals();
+    let row_removals = plan.row_removals();
 
-    // ── Step 1: paragraph-element removal ────────────────────────────────────
+    // ── Step 1: element-level removal ────────────────────────────────────────
+    // Row removals run before paragraph removals: rows contain paragraphs, so
+    // removing a row first avoids stale paragraph indices inside removed rows.
     let (mut result, working_plane): (Vec<u8>, std::borrow::Cow<TextPlane>) =
-        if !para_removals.is_empty() {
-            let xml_after = remove_paragraphs(&result, &para_removals)?;
+        if !row_removals.is_empty() || !para_removals.is_empty() {
+            let mut xml_after = result;
+            if !row_removals.is_empty() {
+                xml_after = remove_rows(&xml_after, &row_removals)?;
+            }
+            if !para_removals.is_empty() {
+                xml_after = remove_paragraphs(&xml_after, &para_removals)?;
+            }
             let fresh_plane = crate::xml::text_plane::extract_text_plane(&xml_after)?;
             (xml_after, std::borrow::Cow::Owned(fresh_plane))
         } else {
@@ -71,8 +92,6 @@ pub(crate) fn render_part(
     // ── Steps 3–4: variable substitution ─────────────────────────────────────
     if !text_replacements.is_empty() {
         let para_text_removed: Vec<(usize, usize)> = if !para_removals.is_empty() {
-            // Use the plane that was current *before* paragraph removal so the
-            // stored text offsets align with the original boundary records.
             text_plane
                 .boundaries
                 .iter()
@@ -83,7 +102,20 @@ pub(crate) fn render_part(
             Vec::new()
         };
 
+        // Also account for any text covered by removed rows.
+        let row_text_removed: Vec<(usize, usize)> = if !row_removals.is_empty() {
+            text_plane
+                .boundaries_row
+                .iter()
+                .filter(|r| row_removals.contains(&r.index))
+                .map(|r| (r.text_start, r.text_end))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let mut all_removals: Vec<(usize, usize)> = para_text_removed;
+        all_removals.extend_from_slice(&row_text_removed);
         all_removals.extend_from_slice(&block_removals);
         all_removals.sort_unstable_by_key(|r| r.0);
 

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Phase 8 — Table-Row Loops and Nested Blocks (Complete)
+
+- ✅ `{% for item in items %}...{% endfor %}` loop markers inside `<w:tr>` elements duplicate the entire row once per array element
+- ✅ **Multi-row range**: `{% for %}` in its own tag row, one or more body rows, `{% endfor %}` in its own tag row — body rows cloned N times, tag rows removed
+- ✅ **Same-row case**: all of `{% for %}`, body content, and `{% endfor %}` inside a single `<w:tr>` — whole row cloned, tag text stripped from each copy via inline block removal
+- ✅ Empty array: all template rows removed cleanly, table structure preserved
+- ✅ Missing/null iterable: treated as empty (no error, rows removed)
+- ✅ Non-array iterable: returns `RenderError::ExpectedIterable`
+- ✅ Multiple variables per body row (multiple cells, multiple `<w:t>` nodes)
+- ✅ Surrounding rows (header/footer rows) preserved in correct order
+- ✅ Conditional block (`{% if %}`) aligned with complete `<w:tr>` elements emits `RowRemoval` — row removed when false, no empty row left behind
+- ✅ Nested `{% if %}` inside loop body cell: inline conditional works correctly per iteration copy
+- ✅ Nested paragraph loop inside table cell: falls through to existing paragraph-loop pipeline
+- ✅ `RowBoundary` struct added to `TextPlane` — records `(index, text_start, text_end)` for each `<w:tr>` in document order
+- ✅ `TextPlane::rows_in_range(start, end)` — returns indices of fully-covered rows; mirrors `paragraphs_in_range` at row level
+- ✅ `extract_text_plane_impl` updated to track `<w:tr>` open/close with a row counter alongside the existing paragraph counter
+- ✅ `RenderOperation::TableRowLoopExpansion(TableRowLoopExpansion)` variant — sibling to `LoopExpansion`; stores `tag_row_indices`, `body_row_indices`, `iterations`, and `inline_tag_removals`
+- ✅ `RenderOperation::RowRemoval { indices }` variant — sibling to `ParagraphRemoval`; whole-row deletion for conditional rows
+- ✅ `TableRowLoopExpansion` / `inline_tag_removals` — fragment-relative spans of tag text to strip from each cloned row copy (same-row case)
+- ✅ `resolve_loop_row_indices` in `evaluator.rs` — detects same-row vs. multi-row range; same-row detected via `rows_in_range(span.start, span.end)` returning exactly one row
+- ✅ `evaluate_for_node` checks row context first (emits `TableRowLoopExpansion`) then falls through to paragraph path (`LoopExpansion`)
+- ✅ `emit_removal` checks `rows_in_range` before `paragraphs_in_range`; emits `RowRemoval` when block aligns with complete rows
+- ✅ `extract_rows_xml(xml, indices)` in `render/block.rs` — streaming extraction of `<w:tr>` bytes as a reusable fragment
+- ✅ `remove_rows(xml, indices)` in `render/block.rs` — streaming suppression of `<w:tr>` elements by index
+- ✅ `insert_rows(xml, before_index, new_xml)` in `render/block.rs` — splices rendered row copies before the template rows
+- ✅ `apply_table_row_loop_expansions` / `apply_one_row_expansion` in `render/loop_renderer.rs` — per-iteration row fragment rendering with `EvalScope`, inline tag stripping, then insert + remove
+- ✅ `render_part` Step 0 runs paragraph loop expansion then row loop expansion; Step 1 calls `remove_rows` before `remove_paragraphs`; offset adjustment accounts for row text removed
+- ✅ All Phase 5–7 regression tests remain green
+- **Tests:** 16 new unit tests (9 `block::row_tests` + 3 `loop_renderer::row_expansion_tests` + 2 `plan` + 2 `text_plane`) + 15 integration tests (14 table-row loop cases + 1 same-row case); total **245 lib + 44 integration + 16 doc = 305 passing**
+
 ### Phase 7 — Paragraph Loops (Complete)
 
 - ✅ `{% for item in items %}...{% endfor %}` iteration over paragraph-level blocks

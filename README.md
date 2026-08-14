@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## Status: Under Active Development
 
-**Current Version:** 0.0.1 (Phase 7 complete — Paragraph Loops)
+**Current Version:** 0.0.1 (Phase 8 complete — Table-Row Loops and Nested Blocks)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -18,22 +18,24 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 5:** Inline Variable Replacement
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
-- ⬜ **Phase 8:** Table Loops and Nested Blocks
+- ✅ **Phase 8:** Table Loops and Nested Blocks
 - ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
 
 ## Features
 
 - **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
-- **Loops:** `{% for item in items %} ... {% endfor %}`
-- **Multi-paragraph blocks:** Tag lines on their own paragraphs (as Word naturally produces) — tag lines are deleted cleanly with no empty lines left behind
+- **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
+- **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
+- **Multi-paragraph/row blocks:** tag lines on their own paragraphs or rows are deleted cleanly with no empty lines or rows left behind
+- **Conditional rows:** `{% if %}` aligned with a table row removes the row when false
+- **Nested blocks:** conditionals inside loop body cells, loops inside conditionals
 - **Safe XML escaping:** All user text automatically escaped
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
 
 ## Planned Features
 
-- **Table loops:** `{% for item in items %}` inside a table row duplicates the row
 - **Multi-part processing:** Headers, footers, footnotes
 
 ## Usage
@@ -46,8 +48,8 @@ let output = Template::from_path("template.docx")?
     .render(json!({
         "user": { "name": "Ada Lovelace" },
         "items": [
-            { "name": "Keyboard", "qty": 1 },
-            { "name": "Mouse",    "qty": 2 }
+            { "sku": "KB-01", "qty": 1 },
+            { "sku": "MS-02", "qty": 2 }
         ]
     }))?;
 
@@ -88,7 +90,9 @@ When the condition is true, the tag paragraphs are removed and the body paragrap
 
 ### Loops
 
-Iterate over an array of objects or primitives. Tag paragraphs are removed; the body paragraph is duplicated once per element.
+#### Paragraph loops
+
+Iterate over an array. Tag paragraphs are removed; the body paragraph is duplicated once per element.
 
 **Object array:**
 
@@ -111,6 +115,36 @@ Iterate over an array of objects or primitives. Tag paragraphs are removed; the 
 ```
 
 An empty or missing array removes all loop paragraphs without error. A non-array value returns `RenderError::ExpectedIterable`.
+
+#### Table-row loops
+
+Place `{% for %}` and `{% endfor %}` inside a table to duplicate rows instead of paragraphs.
+
+**Multi-row range** — each marker in its own row, body rows between them:
+
+```
+| {% for item in items %} |         |
+| {{item.sku}}            | {{item.qty}} |
+| {% endfor %}            |         |
+```
+
+Renders to one data row per element; tag rows are removed.
+
+**Same-row** — all markers inside a single row:
+
+```
+| {% for item in items %} {{item.sku}} {% endfor %} |
+```
+
+The whole row is cloned once per element; tag text is stripped from each copy.
+
+**Conditional rows** — `{% if %}` whose block aligns with a complete row removes or keeps that row:
+
+```
+| {% if item.active %} |
+| {{item.name}}        |
+| {% endif %}          |
+```
 
 ### Missing Value Policy
 
@@ -196,6 +230,19 @@ let template = Template::from_path("template.docx")?
 - `extract_paragraphs_xml()` / `insert_paragraphs()`: streaming XML primitives for body cloning
 - Bug fixed in `inline.rs`: multiple replacements targeting the same `<w:t>` node now applied correctly (reverse-offset order against original text)
 
+### Phase 8 — Table-Row Loops and Nested Blocks
+
+- `{% for %}...{% endfor %}` inside a `<w:tr>` duplicates the row once per array element
+- **Multi-row range**: tag rows + body rows + endfor row; body rows cloned, tag rows removed
+- **Same-row case**: all markers inside one row; whole row cloned, tag text stripped per copy
+- **Conditional rows**: `{% if %}` aligned with complete rows emits `RowRemoval`; row deleted when false
+- **Nested blocks**: `{% if %}` inside loop body cells, paragraph loops inside table cells
+- `RowBoundary` on `TextPlane`; `rows_in_range()` query mirrors `paragraphs_in_range()` at row level
+- `RenderOperation::TableRowLoopExpansion` and `RowRemoval` — sibling variants to the paragraph-level operations
+- `extract_rows_xml()` / `remove_rows()` / `insert_rows()`: streaming XML primitives for row manipulation
+- `apply_table_row_loop_expansions()` in `loop_renderer.rs`: per-iteration row fragment rendering
+- `render_part` Step 0 runs paragraph expansion then row expansion; Step 1 handles row removals before paragraph removals
+
 ## Architecture
 
 Four-layer separation of concerns:
@@ -228,7 +275,8 @@ src/
 ├── xml/                   # XML processing
 │   ├── names.rs           # Word XML namespace constants
 │   ├── escape.rs          # XML escaping utilities
-│   ├── text_plane.rs      # TextPlane, TextFragment, ParagraphBoundary
+│   ├── text_plane.rs      # TextPlane, TextFragment, ParagraphBoundary,
+│   │                      #   RowBoundary, paragraphs_in_range, rows_in_range
 │   ├── rewriter.rs        # apply_replacements() event-replay rewriter
 │   └── normalize.rs       # Whitespace normalization stub
 ├── syntax/                # Template syntax parser
@@ -240,14 +288,18 @@ src/
 │   ├── path.rs            # Path resolution through JSON
 │   ├── truthiness.rs      # Boolean coercion for conditionals
 │   ├── conversion.rs      # Value-to-string formatting
-│   ├── evaluator.rs       # AST → RenderPlan (EvalScope, shift_ast_spans)
+│   ├── evaluator.rs       # AST → RenderPlan (EvalScope, shift_ast_spans,
+│   │                      #   resolve_loop_row_indices)
 │   └── plan.rs            # RenderPlan, RenderOperation (TextReplacement,
-│                          #   BlockRemoval, ParagraphRemoval, LoopExpansion)
+│                          #   BlockRemoval, ParagraphRemoval, RowRemoval,
+│                          #   LoopExpansion, TableRowLoopExpansion)
 └── render/                # XML mutation
     ├── inline.rs          # apply_text_replacements() variable substitution
     ├── block.rs           # remove_paragraph_blocks(), remove_paragraphs(),
-    │                      #   extract_paragraphs_xml(), insert_paragraphs()
-    ├── loop_renderer.rs   # apply_loop_expansions() per-iteration rendering
+    │                      #   extract_paragraphs_xml(), insert_paragraphs(),
+    │                      #   remove_rows(), extract_rows_xml(), insert_rows()
+    ├── loop_renderer.rs   # apply_loop_expansions(),
+    │                      #   apply_table_row_loop_expansions()
     └── part_renderer.rs   # render_part() four-step pipeline
 ```
 

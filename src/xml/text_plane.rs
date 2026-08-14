@@ -41,6 +41,21 @@ pub struct ParagraphBoundary {
     pub text_end: usize,
 }
 
+/// The text-offset extent of a single `<w:tr>` (table row) element within a `TextPlane`.
+///
+/// Mirrors `ParagraphBoundary` at the row level.  `text_start` and `text_end`
+/// are the union of all `<w:t>` text that originated from `<w:p>` nodes inside
+/// this row.  A row with no text content has `text_start == text_end`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowBoundary {
+    /// Sequential row index (0-based, document order across the entire part).
+    pub index: usize,
+    /// Offset of the first character belonging to this row (inclusive).
+    pub text_start: usize,
+    /// Offset one past the last character belonging to this row (exclusive).
+    pub text_end: usize,
+}
+
 /// Logical text extracted from a DOCX container with offset mapping.
 ///
 /// # Example
@@ -67,6 +82,8 @@ pub struct TextPlane {
     pub fragments: Vec<TextFragment>,
     /// One entry per `<w:p>` element, in document order.
     pub boundaries: Vec<ParagraphBoundary>,
+    /// One entry per `<w:tr>` element, in document order.
+    pub boundaries_row: Vec<RowBoundary>,
 }
 
 /// A contiguous range of text within a `TextPlane` that originated from a single `<w:t>` node.
@@ -87,6 +104,7 @@ impl TextPlane {
             text: String::new(),
             fragments: Vec::new(),
             boundaries: Vec::new(),
+            boundaries_row: Vec::new(),
         }
     }
 
@@ -144,6 +162,32 @@ impl TextPlane {
             .map(|b| b.index)
             .collect()
     }
+
+    /// Return the indices of table rows whose entire text content is covered
+    /// by the half-open range `[start, end)`.
+    ///
+    /// Mirrors `paragraphs_in_range` at the `<w:tr>` level.  A row is
+    /// "covered" when all of its text (the union of text from its `<w:p>`
+    /// children) falls inside the range.  Rows with no text content
+    /// (`text_start == text_end`) are included when their position falls
+    /// inside `[start, end)`.
+    ///
+    /// Used by the evaluator to decide whether a block should become a
+    /// `RowRemoval` (whole-row delete) or fall through to paragraph-level
+    /// handling.
+    pub fn rows_in_range(&self, start: usize, end: usize) -> Vec<usize> {
+        self.boundaries_row
+            .iter()
+            .filter(|r| {
+                if r.text_start == r.text_end {
+                    start <= r.text_start && r.text_start < end
+                } else {
+                    start <= r.text_start && r.text_end <= end
+                }
+            })
+            .map(|r| r.index)
+            .collect()
+    }
 }
 
 impl Default for TextPlane {
@@ -195,9 +239,12 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
     let mut plane = TextPlane::new();
     let mut node_counter = 0usize;
     let mut para_counter = 0usize;
+    let mut row_counter = 0usize;
     let mut in_text_node = false;
     // Track the text cursor at the moment we entered the current <w:p>.
     let mut current_para_text_start: Option<usize> = None;
+    // Track the text cursor at the moment we entered the current <w:tr>.
+    let mut current_row_text_start: Option<usize> = None;
     let mut buf = Vec::new();
 
     loop {
@@ -206,7 +253,9 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
                 let name = e.name();
                 let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
 
-                if is_w_element(name_str, "p") {
+                if is_w_element(name_str, "tr") {
+                    current_row_text_start = Some(plane.text.len());
+                } else if is_w_element(name_str, "p") {
                     // Reset node counter and record the text cursor at paragraph entry.
                     node_counter = 0;
                     current_para_text_start = Some(plane.text.len());
@@ -230,6 +279,16 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
                             text_end: plane.text.len(),
                         });
                         para_counter += 1;
+                    }
+                } else if is_w_element(name_str, "tr") {
+                    // Close the current row boundary.
+                    if let Some(text_start) = current_row_text_start.take() {
+                        plane.boundaries_row.push(RowBoundary {
+                            index: row_counter,
+                            text_start,
+                            text_end: plane.text.len(),
+                        });
+                        row_counter += 1;
                     }
                 }
             }

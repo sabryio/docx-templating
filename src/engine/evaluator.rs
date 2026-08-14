@@ -253,27 +253,39 @@ fn evaluate_for_node(
         return Ok(());
     }
 
-    // Identify tag paragraphs ({% for %} and {% endfor %} lines) and body
-    // paragraphs (the template content between them).
-    //
-    // The for_node span covers the entire block. The body span runs from the
-    // end of the first body node to the start of the last, or from the end of
-    // the opening tag text to the start of the closing tag text when the body
-    // is empty.
-    let (tag_para_indices, body_para_indices) = resolve_loop_para_indices(for_node, text_plane);
-
-    // Compute the document-relative offset of the first body character so we
-    // can shift body AST spans to be fragment-relative (0-based).
-    // When the loop renderer extracts the body paragraphs as a standalone XML
-    // fragment, its TextPlane starts at offset 0.  Using document-relative
-    // spans against that plane would miss every substitution.
     let body_start = for_node
         .body
         .first()
         .map(|n| n.span().start)
         .unwrap_or(for_node.span.end);
 
-    let body_ast_relative = shift_ast_spans(&for_node.body, body_start);
+    // Table-row context takes priority over paragraph context.  Detect this
+    // before shifting AST spans because the same-row case needs a different
+    // delta: the fragment is the full row text (starting at for_node.span.start
+    // in document coordinates), so all AST spans must be shifted by
+    // for_node.span.start rather than body_start.
+    let (tag_row_indices, body_row_indices) = resolve_loop_row_indices(for_node, text_plane);
+    let is_row_loop = !tag_row_indices.is_empty() || !body_row_indices.is_empty();
+
+    // For the same-row case the body fragment IS the full row, so the correct
+    // shift delta is the row's text start (== for_node.span.start).  For
+    // multi-row and paragraph cases the delta is body_start as before.
+    let is_same_row =
+        is_row_loop && tag_row_indices.len() == 1 && body_row_indices == tag_row_indices;
+    let shift_delta = if is_same_row {
+        for_node.span.start
+    } else {
+        body_start
+    };
+
+    // Shift body AST spans to be fragment-relative (0-based against the
+    // extracted body fragment's TextPlane).
+    //
+    // Same-row: the body fragment IS the full row text (from for_node.span.start
+    // to for_node.span.end).  Shift by for_node.span.start so every span
+    // inside the for-block becomes 0-relative against that full-row fragment.
+    // Multi-row / paragraph: shift only body nodes by body_start as before.
+    let body_ast_relative = shift_ast_spans(&for_node.body, shift_delta);
 
     // Eagerly validate nested nodes against the first item's scope so type
     // errors surface at evaluate-time rather than render-time.
@@ -291,7 +303,7 @@ fn evaluate_for_node(
         }
     }
 
-    let iterations = array
+    let iterations: Vec<LoopIteration> = array
         .iter()
         .map(|item_value| LoopIteration {
             item_value: item_value.clone(),
@@ -300,6 +312,51 @@ fn evaluate_for_node(
         })
         .collect();
 
+    if is_row_loop {
+        // For the same-row case: compute fragment-relative spans for the
+        // opening and closing tag text so the renderer can strip them from
+        // every cloned copy.
+        let inline_tag_removals = if is_same_row {
+            let body_start_doc = for_node
+                .body
+                .first()
+                .map(|n| n.span().start)
+                .unwrap_or(for_node.span.end);
+            let body_end_doc = for_node
+                .body
+                .last()
+                .map(|n| n.span().end)
+                .unwrap_or(for_node.span.start);
+            let delta = for_node.span.start;
+            // Opening tag: [for_node.span.start, body_start_doc) → fragment [0, body_start_doc - delta)
+            // Closing tag: [body_end_doc, for_node.span.end)    → fragment [body_end_doc - delta, for_node.span.end - delta)
+            let open_end = body_start_doc.saturating_sub(delta);
+            let close_start = body_end_doc.saturating_sub(delta);
+            let close_end = for_node.span.end.saturating_sub(delta);
+            let mut removals = Vec::new();
+            if open_end > 0 {
+                removals.push((0, open_end));
+            }
+            if close_start < close_end {
+                removals.push((close_start, close_end));
+            }
+            removals
+        } else {
+            Vec::new()
+        };
+        plan.add_table_row_loop_expansion(
+            tag_row_indices,
+            body_row_indices,
+            iterations,
+            inline_tag_removals,
+        );
+        return Ok(());
+    }
+
+    // Paragraph-level loop: identify tag paragraphs ({% for %} and
+    // {% endfor %} lines) and body paragraphs (the template content between
+    // them).
+    let (tag_para_indices, body_para_indices) = resolve_loop_para_indices(for_node, text_plane);
     plan.add_loop_expansion(tag_para_indices, body_para_indices, iterations);
     Ok(())
 }
@@ -359,23 +416,129 @@ fn resolve_loop_para_indices(
     (tag_para_indices, body_para_indices)
 }
 
+/// Determine which row indices are tag rows vs. body rows for a for block.
+///
+/// Returns `(tag_row_indices, body_row_indices)`.  Both vecs are empty when
+/// the for block does not align with any `<w:tr>` boundaries (i.e. it is a
+/// paragraph-level loop), which is the signal to fall through to
+/// `resolve_loop_para_indices`.
+///
+/// Two structural cases are handled:
+///
+/// **Same-row**: the entire for-block (tag + body + endfor) lives inside a
+/// single `<w:tr>`.  Detected when `rows_in_range(span.start, span.end)`
+/// returns exactly one row.  Both `tag_row_indices` and `body_row_indices`
+/// contain that single row index; the row renderer clones the whole row and
+/// strips the tag text via inline `BlockRemoval` ops from the iteration plan.
+///
+/// **Multi-row range**: `{% for %}` is in its own `<w:tr>` (tag row), body
+/// occupies one or more intermediate rows, and `{% endfor %}` is in its own
+/// `<w:tr>` (tag row).  Detected when separate rows align with the tag spans
+/// and the body span.
+fn resolve_loop_row_indices(
+    for_node: &crate::syntax::ast::ForNode,
+    text_plane: &TextPlane,
+) -> (Vec<usize>, Vec<usize>) {
+    let body_start = for_node
+        .body
+        .first()
+        .map(|n| n.span().start)
+        .unwrap_or(for_node.span.end);
+    let body_end = for_node
+        .body
+        .last()
+        .map(|n| n.span().end)
+        .unwrap_or(for_node.span.start);
+
+    // ── Same-row detection ────────────────────────────────────────────────────
+    // If the entire for-block span fits inside one row, that row is both the
+    // tag container and the body template.  We check this first because
+    // rows_in_range on the tag-only sub-spans would return nothing (the row
+    // text extends beyond those spans).
+    let whole_block_rows = text_plane.rows_in_range(for_node.span.start, for_node.span.end);
+    if whole_block_rows.len() == 1 {
+        let row = whole_block_rows[0];
+        return (vec![row], vec![row]);
+    }
+
+    // ── Multi-row range detection ─────────────────────────────────────────────
+    // Tag rows: rows whose text is fully covered by the opening or closing tag
+    // span (i.e. the row contains only the tag, nothing else).
+    let open_tag_rows = text_plane.rows_in_range(for_node.span.start, body_start);
+    let close_tag_rows = text_plane.rows_in_range(body_end, for_node.span.end);
+
+    // Body rows: rows fully covered by [body_start, body_end).
+    let body_row_indices = if body_start < body_end {
+        text_plane.rows_in_range(body_start, body_end)
+    } else {
+        Vec::new()
+    };
+
+    // If no rows are identified at all, this is not a row-level loop.
+    if open_tag_rows.is_empty() && close_tag_rows.is_empty() && body_row_indices.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut tag_row_indices: Vec<usize> = open_tag_rows
+        .iter()
+        .chain(close_tag_rows.iter())
+        .copied()
+        .collect();
+    tag_row_indices.sort_unstable();
+    tag_row_indices.dedup();
+
+    (tag_row_indices, body_row_indices)
+}
+
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Emit either a `ParagraphRemoval` or a `BlockRemoval` for the range `[start, end)`.
+/// Emit the appropriate removal operation(s) for the range `[start, end)`.
 ///
-/// When the range fully covers one or more `<w:p>` elements (as reported by
-/// `TextPlane::paragraphs_in_range`), those paragraphs are scheduled for
-/// whole-element deletion.  Any portion of the range that falls outside a
-/// fully-covered paragraph is scheduled as an inline `BlockRemoval` so that
-/// mixed paragraphs (tag text alongside user content) are still handled
-/// correctly.
+/// Priority order:
+/// 1. If the range aligns with complete `<w:tr>` elements → `RowRemoval`.
+/// 2. If the range aligns with complete `<w:p>` elements → `ParagraphRemoval`,
+///    plus `BlockRemoval` for any fringe text outside those paragraphs.
+/// 3. Otherwise → `BlockRemoval` (inline text erasure within a paragraph).
 fn emit_removal(start: usize, end: usize, text_plane: &TextPlane, plan: &mut RenderPlan) {
     if start >= end {
         return;
     }
 
+    // Row-level check: if the range is fully covered by table rows, remove
+    // those rows as whole elements.  Fringe handling mirrors the paragraph
+    // case below.
+    let row_indices = text_plane.rows_in_range(start, end);
+    if !row_indices.is_empty() {
+        plan.add_row_removal(row_indices.clone());
+
+        let covered_start = text_plane
+            .boundaries_row
+            .iter()
+            .filter(|r| row_indices.contains(&r.index))
+            .map(|r| r.text_start)
+            .min()
+            .unwrap_or(start);
+
+        let covered_end = text_plane
+            .boundaries_row
+            .iter()
+            .filter(|r| row_indices.contains(&r.index))
+            .map(|r| r.text_end)
+            .max()
+            .unwrap_or(end);
+
+        if start < covered_start {
+            plan.add_block_removal(start, covered_start);
+        }
+        if covered_end < end {
+            plan.add_block_removal(covered_end, end);
+        }
+        return;
+    }
+
+    // Paragraph-level check.
     let para_indices = text_plane.paragraphs_in_range(start, end);
 
     if para_indices.is_empty() {

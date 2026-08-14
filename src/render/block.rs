@@ -658,3 +658,471 @@ mod tests {
         assert_eq!(result, xml.to_vec());
     }
 }
+
+// ── Table-row XML primitives ──────────────────────────────────────────────────
+//
+// These three functions mirror their <w:p> counterparts above, operating on
+// <w:tr> boundaries instead. Since <w:tr> elements are always direct children
+// of <w:tbl> (never nested inside each other), depth tracking is simpler: a
+// row counter increments on every top-level <w:tr> open and the suppression /
+// capture flag toggles at depth 0 only.
+
+/// Extract the raw XML bytes of specific `<w:tr>` elements by index.
+///
+/// Streams the document XML and collects only the `<w:tr>` elements whose
+/// 0-based document-order index is listed in `indices`. The returned bytes are
+/// a sequence of well-formed `<w:tr>...</w:tr>` fragments suitable for cloning
+/// inside a row loop expansion.
+///
+/// # Errors
+///
+/// Returns `XmlError::Malformed` if the XML is not well-formed.
+pub(crate) fn extract_rows_xml(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
+    if indices.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = true;
+
+    let mut out = Vec::new();
+    let mut writer = Writer::new(Cursor::new(&mut out));
+
+    let mut row_counter: usize = 0;
+    // Some(depth) while capturing; depth tracks nested <w:tr> if they ever
+    // appear (they shouldn't in valid OOXML, but be defensive).
+    let mut capturing: Option<usize> = None;
+    let mut buf = Vec::new();
+
+    loop {
+        let event = reader
+            .read_event_into(&mut buf)
+            .map_err(|source| XmlError::Malformed {
+                part: "row extraction".to_string(),
+                source,
+            })?;
+
+        match &event {
+            Event::Start(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") {
+                    if let Some(depth) = capturing.as_mut() {
+                        *depth += 1;
+                    } else if indices.contains(&row_counter) {
+                        capturing = Some(0);
+                        row_counter += 1;
+                    } else {
+                        row_counter += 1;
+                    }
+                }
+                if capturing.is_some() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row extraction".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Empty(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") && capturing.is_none() {
+                    if indices.contains(&row_counter) {
+                        writer.write_event(event).map_err(|e| XmlError::Malformed {
+                            part: "row extraction".to_string(),
+                            source: e.into(),
+                        })?;
+                    }
+                    row_counter += 1;
+                    buf.clear();
+                    continue;
+                }
+                if capturing.is_some() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row extraction".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::End(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") {
+                    match capturing.as_mut() {
+                        Some(depth) if *depth > 0 => {
+                            *depth -= 1;
+                            writer.write_event(event).map_err(|e| XmlError::Malformed {
+                                part: "row extraction".to_string(),
+                                source: e.into(),
+                            })?;
+                        }
+                        Some(_) => {
+                            writer.write_event(event).map_err(|e| XmlError::Malformed {
+                                part: "row extraction".to_string(),
+                                source: e.into(),
+                            })?;
+                            capturing = None;
+                        }
+                        None => {}
+                    }
+                } else if capturing.is_some() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row extraction".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Eof => break,
+            other => {
+                if capturing.is_some() {
+                    writer
+                        .write_event(other.clone())
+                        .map_err(|e| XmlError::Malformed {
+                            part: "row extraction".to_string(),
+                            source: e.into(),
+                        })?;
+                }
+            }
+        }
+
+        buf.clear();
+    }
+
+    drop(writer);
+    Ok(out)
+}
+
+/// Remove entire `<w:tr>` elements from XML by row index.
+///
+/// Streams the XML event-by-event, suppressing all events that belong to rows
+/// whose 0-based document-order index is listed in `indices`. All other events
+/// are forwarded unchanged.
+///
+/// # Parameters
+///
+/// - `xml`     — Raw XML bytes of the document part.
+/// - `indices` — **Sorted, deduplicated** list of row indices to delete.
+///   (Use `RenderPlan::row_removals()` which guarantees this.)
+///
+/// # Errors
+///
+/// Returns `XmlError::Malformed` if the XML is not well-formed.
+pub(crate) fn remove_rows(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
+    if indices.is_empty() {
+        return Ok(xml.to_vec());
+    }
+
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = true;
+
+    let mut writer = Writer::new(Cursor::new(Vec::new()));
+
+    let mut row_counter: usize = 0;
+    let mut suppressing: Option<usize> = None;
+    let mut buf = Vec::new();
+
+    loop {
+        let event = reader
+            .read_event_into(&mut buf)
+            .map_err(|source| XmlError::Malformed {
+                part: "row removal".to_string(),
+                source,
+            })?;
+
+        match &event {
+            Event::Start(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") {
+                    if let Some(depth) = suppressing.as_mut() {
+                        *depth += 1;
+                    } else if indices.contains(&row_counter) {
+                        suppressing = Some(0);
+                        row_counter += 1;
+                        buf.clear();
+                        continue;
+                    } else {
+                        row_counter += 1;
+                    }
+                }
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Empty(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") && suppressing.is_none() {
+                    if indices.contains(&row_counter) {
+                        row_counter += 1;
+                        buf.clear();
+                        continue;
+                    }
+                    row_counter += 1;
+                }
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::End(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") {
+                    match suppressing.as_mut() {
+                        Some(depth) if *depth > 0 => {
+                            *depth -= 1;
+                        }
+                        Some(_) => {
+                            suppressing = None;
+                            buf.clear();
+                            continue;
+                        }
+                        None => {}
+                    }
+                }
+                if suppressing.is_none() {
+                    writer.write_event(event).map_err(|e| XmlError::Malformed {
+                        part: "row removal".to_string(),
+                        source: e.into(),
+                    })?;
+                }
+            }
+            Event::Eof => break,
+            other => {
+                if suppressing.is_none() {
+                    writer
+                        .write_event(other.clone())
+                        .map_err(|e| XmlError::Malformed {
+                            part: "row removal".to_string(),
+                            source: e.into(),
+                        })?;
+                }
+            }
+        }
+
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
+
+/// Insert raw XML bytes immediately before the `<w:tr>` at `before_index`.
+///
+/// Streams the document XML and splices `new_xml` (a sequence of `<w:tr>`
+/// fragments) in front of the row at the given 0-based index. All other events
+/// are forwarded unchanged.
+///
+/// # Errors
+///
+/// Returns `XmlError::Malformed` if the XML is not well-formed.
+pub(crate) fn insert_rows(xml: &[u8], before_index: usize, new_xml: &[u8]) -> Result<Vec<u8>> {
+    if new_xml.is_empty() {
+        return Ok(xml.to_vec());
+    }
+
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = true;
+
+    let mut writer = Writer::new(Vec::<u8>::new());
+
+    let mut row_counter: usize = 0;
+    // Tracks whether we are inside a <w:tr> so nested rows (defensive) are not
+    // double-counted. In practice OOXML never nests <w:tr> inside <w:tr>.
+    let mut nesting: usize = 0;
+    let mut inserted = false;
+    let mut buf = Vec::new();
+
+    loop {
+        let event = reader
+            .read_event_into(&mut buf)
+            .map_err(|source| XmlError::Malformed {
+                part: "row insertion".to_string(),
+                source,
+            })?;
+
+        match &event {
+            Event::Start(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") {
+                    if nesting == 0 && row_counter == before_index && !inserted {
+                        writer.get_mut().extend_from_slice(new_xml);
+                        inserted = true;
+                    }
+                    if nesting == 0 {
+                        row_counter += 1;
+                    }
+                    nesting += 1;
+                }
+                writer.write_event(event).map_err(|e| XmlError::Malformed {
+                    part: "row insertion".to_string(),
+                    source: e.into(),
+                })?;
+            }
+            Event::Empty(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") && nesting == 0 {
+                    if row_counter == before_index && !inserted {
+                        writer.get_mut().extend_from_slice(new_xml);
+                        inserted = true;
+                    }
+                    row_counter += 1;
+                }
+                writer.write_event(event).map_err(|e| XmlError::Malformed {
+                    part: "row insertion".to_string(),
+                    source: e.into(),
+                })?;
+            }
+            Event::End(e) => {
+                let name = e.name();
+                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+
+                if is_w_element(name_str, "tr") && nesting > 0 {
+                    nesting -= 1;
+                }
+                writer.write_event(event).map_err(|e| XmlError::Malformed {
+                    part: "row insertion".to_string(),
+                    source: e.into(),
+                })?;
+            }
+            Event::Eof => break,
+            other => {
+                writer
+                    .write_event(other.clone())
+                    .map_err(|e| XmlError::Malformed {
+                        part: "row insertion".to_string(),
+                        source: e.into(),
+                    })?;
+            }
+        }
+
+        buf.clear();
+    }
+
+    Ok(writer.into_inner())
+}
+
+// ── Tests for row primitives ──────────────────────────────────────────────────
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+
+    /// Minimal table XML: one <w:tbl> containing three <w:tr> rows.
+    fn three_row_table() -> Vec<u8> {
+        br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Row0</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Row1</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Row2</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#.to_vec()
+    }
+
+    // ── extract_rows_xml ──────────────────────────────────────────────────────
+
+    #[test]
+    fn extract_single_row() {
+        let result = extract_rows_xml(&three_row_table(), &[1]).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(s.contains("Row1"), "should extract middle row");
+        assert!(!s.contains("Row0"), "should not include first row");
+        assert!(!s.contains("Row2"), "should not include last row");
+    }
+
+    #[test]
+    fn extract_multiple_rows_preserves_order() {
+        let result = extract_rows_xml(&three_row_table(), &[0, 2]).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(s.contains("Row0"));
+        assert!(s.contains("Row2"));
+        assert!(!s.contains("Row1"));
+        assert!(s.find("Row0").unwrap() < s.find("Row2").unwrap());
+    }
+
+    #[test]
+    fn extract_empty_indices_returns_empty() {
+        let result = extract_rows_xml(&three_row_table(), &[]).unwrap();
+        assert!(result.is_empty());
+    }
+
+    // ── remove_rows ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn remove_first_row() {
+        let result = remove_rows(&three_row_table(), &[0]).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(!s.contains("Row0"), "first row should be removed");
+        assert!(s.contains("Row1"));
+        assert!(s.contains("Row2"));
+    }
+
+    #[test]
+    fn remove_middle_row() {
+        let result = remove_rows(&three_row_table(), &[1]).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(s.contains("Row0"));
+        assert!(!s.contains("Row1"), "middle row should be removed");
+        assert!(s.contains("Row2"));
+    }
+
+    #[test]
+    fn remove_multiple_rows() {
+        let result = remove_rows(&three_row_table(), &[0, 2]).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(!s.contains("Row0"));
+        assert!(s.contains("Row1"));
+        assert!(!s.contains("Row2"));
+    }
+
+    #[test]
+    fn remove_rows_empty_indices_returns_unchanged() {
+        let xml = three_row_table();
+        let result = remove_rows(&xml, &[]).unwrap();
+        assert_eq!(result, xml);
+    }
+
+    // ── insert_rows ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn insert_before_first_row() {
+        let xml = three_row_table();
+        let new_row = br#"<w:tr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tc><w:p><w:r><w:t>New</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let result = insert_rows(&xml, 0, new_row).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        assert!(s.contains("New"));
+        assert!(s.find("New").unwrap() < s.find("Row0").unwrap());
+    }
+
+    #[test]
+    fn insert_before_middle_row() {
+        let xml = three_row_table();
+        let new_row = br#"<w:tr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let result = insert_rows(&xml, 1, new_row).unwrap();
+        let s = String::from_utf8_lossy(&result);
+        let p0 = s.find("Row0").unwrap();
+        let px = s.find(">X<").unwrap();
+        let p1 = s.find("Row1").unwrap();
+        assert!(p0 < px, "Row0 before X");
+        assert!(px < p1, "X before Row1");
+    }
+
+    #[test]
+    fn insert_empty_new_xml_returns_unchanged() {
+        let xml = three_row_table();
+        let result = insert_rows(&xml, 0, b"").unwrap();
+        assert_eq!(result, xml);
+    }
+}

@@ -10,7 +10,10 @@ pub(crate) mod plan;
 pub(crate) mod truthiness;
 
 pub use evaluator::evaluate_to_plan;
-pub use plan::{LoopExpansion, LoopIteration, RenderOperation, RenderPlan, TextReplacement};
+pub use plan::{
+    LoopExpansion, LoopIteration, RenderOperation, RenderPlan, TableRowLoopExpansion,
+    TextReplacement,
+};
 
 /// Render error type.
 #[derive(Debug, thiserror::Error)]

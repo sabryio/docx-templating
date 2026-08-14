@@ -18,7 +18,7 @@ pub mod text_plane;
 
 // Public re-exports
 pub use escape::{escape_attribute, escape_text};
-pub use text_plane::{TextFragment, TextPlane};
+pub use text_plane::{RowBoundary, TextFragment, TextPlane};
 
 /// XML error type.
 #[derive(Debug, thiserror::Error)]

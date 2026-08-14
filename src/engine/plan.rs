@@ -94,6 +94,40 @@ impl RenderPlan {
             }));
     }
 
+    /// Add a table-row loop expansion to the plan.
+    ///
+    /// `tag_row_indices` are the `{% for %}` and `{% endfor %}` tag rows to
+    /// remove after expansion. `body_row_indices` are the template body rows
+    /// to clone per iteration. `inline_tag_removals` holds fragment-relative
+    /// text ranges to strip from each cloned copy (same-row case only).
+    pub fn add_table_row_loop_expansion(
+        &mut self,
+        tag_row_indices: Vec<usize>,
+        body_row_indices: Vec<usize>,
+        iterations: Vec<LoopIteration>,
+        inline_tag_removals: Vec<(usize, usize)>,
+    ) {
+        self.operations.push(RenderOperation::TableRowLoopExpansion(
+            TableRowLoopExpansion {
+                tag_row_indices,
+                body_row_indices,
+                iterations,
+                inline_tag_removals,
+            },
+        ));
+    }
+
+    /// Add a row removal to the plan.
+    ///
+    /// `indices` are the 0-based document-order row indices to delete entirely
+    /// from the XML, as returned by `TextPlane::rows_in_range`.
+    pub fn add_row_removal(&mut self, indices: Vec<usize>) {
+        if !indices.is_empty() {
+            self.operations
+                .push(RenderOperation::RowRemoval { indices });
+        }
+    }
+
     /// Get all paragraph removals from the plan as a flat, deduplicated, sorted
     /// list of paragraph indices.
     ///
@@ -124,6 +158,34 @@ impl RenderPlan {
             })
             .collect()
     }
+
+    /// Return all table-row loop expansions in document order.
+    pub fn table_row_loop_expansions(&self) -> Vec<&TableRowLoopExpansion> {
+        self.operations
+            .iter()
+            .filter_map(|op| match op {
+                RenderOperation::TableRowLoopExpansion(e) => Some(e),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Get all row removals from the plan as a flat, deduplicated, sorted
+    /// list of row indices.
+    pub fn row_removals(&self) -> Vec<usize> {
+        let mut indices: Vec<usize> = self
+            .operations
+            .iter()
+            .filter_map(|op| match op {
+                RenderOperation::RowRemoval { indices } => Some(indices.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
 }
 
 /// A render operation to apply to a document part.
@@ -153,6 +215,16 @@ pub enum RenderOperation {
         indices: Vec<usize>,
     },
 
+    /// Remove entire `<w:tr>` elements from the XML.
+    ///
+    /// Used when a conditional block aligns with complete table rows so that
+    /// tag rows and false-branch body rows are deleted without leaving empty
+    /// rows in the table.
+    RowRemoval {
+        /// 0-based document-order row indices to delete.
+        indices: Vec<usize>,
+    },
+
     /// Expand a `{% for %}` loop into duplicated body paragraphs.
     ///
     /// The renderer clones the body paragraphs once per iteration, applies
@@ -160,6 +232,13 @@ pub enum RenderOperation {
     /// in place of the original template, then removes the tag paragraphs and
     /// the original body template.
     LoopExpansion(LoopExpansion),
+
+    /// Expand a `{% for %}` loop into duplicated table rows.
+    ///
+    /// Mirrors `LoopExpansion` at the `<w:tr>` level. Tag rows (containing the
+    /// `{% for %}` and `{% endfor %}` markers) are removed after expansion;
+    /// body rows are cloned once per array element.
+    TableRowLoopExpansion(TableRowLoopExpansion),
 }
 
 /// All data required to expand a single `{% for %}` loop.
@@ -198,6 +277,34 @@ pub struct LoopIteration {
 // Manual Eq impl: serde_json::Value doesn't implement Eq in all cases,
 // but for our purposes structural equality is fine.
 impl Eq for LoopIteration {}
+
+/// All data required to expand a `{% for %}` loop over table rows.
+///
+/// Mirrors `LoopExpansion` at the `<w:tr>` level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRowLoopExpansion {
+    /// Row indices of the `{% for %}` and `{% endfor %}` tag rows.
+    ///
+    /// Removed after the expanded body is inserted.
+    pub tag_row_indices: Vec<usize>,
+
+    /// Row indices of the loop body template rows (between the tags).
+    ///
+    /// These are the rows cloned N times. Also removed after expansion.
+    pub body_row_indices: Vec<usize>,
+
+    /// One entry per array element, in order.
+    pub iterations: Vec<LoopIteration>,
+
+    /// Inline tag-text ranges to remove from every cloned row copy.
+    ///
+    /// Used for the same-row case where `{% for %}` and `{% endfor %}` are
+    /// text fragments inside the body row rather than separate rows.
+    /// Each entry is a `(start, end)` byte offset pair in the body fragment's
+    /// logical text (i.e. already fragment-relative / 0-based).
+    /// Empty for the multi-row range case.
+    pub inline_tag_removals: Vec<(usize, usize)>,
+}
 
 /// A single text replacement operation.
 ///
@@ -312,5 +419,36 @@ mod tests {
         assert_eq!(exp.tag_para_indices, vec![0, 2]);
         assert_eq!(exp.body_para_indices, vec![1]);
         assert_eq!(exp.iterations.len(), 1);
+    }
+
+    #[test]
+    fn add_table_row_loop_expansion_appended() {
+        let iteration = LoopIteration {
+            item_value: serde_json::json!({"sku": "A1"}),
+            item_name: "item".to_string(),
+            body_ast: vec![],
+        };
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_table_row_loop_expansion(vec![0, 2], vec![1], vec![iteration], vec![]);
+        assert_eq!(plan.table_row_loop_expansions().len(), 1);
+        let exp = plan.table_row_loop_expansions()[0];
+        assert_eq!(exp.tag_row_indices, vec![0, 2]);
+        assert_eq!(exp.body_row_indices, vec![1]);
+        assert_eq!(exp.iterations.len(), 1);
+    }
+
+    #[test]
+    fn add_row_removal_deduplicates_and_sorts() {
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_row_removal(vec![2, 0]);
+        plan.add_row_removal(vec![0, 1]);
+        assert_eq!(plan.row_removals(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn add_row_removal_ignores_empty_vec() {
+        let mut plan = RenderPlan::new("word/document.xml".to_string());
+        plan.add_row_removal(vec![]);
+        assert_eq!(plan.operations.len(), 0);
     }
 }
