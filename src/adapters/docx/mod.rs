@@ -319,9 +319,81 @@ fn check_encoding(input: &[u8], part: &str) -> Result<(), ParseError> {
     Ok(())
 }
 
+/// Write a document back to bytes.
+///
+/// An untouched tree reproduces the input exactly. A dirty text node writes its
+/// escaped value inside the original start tag.
+pub(crate) fn serialize(document: &Document) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(document.prolog());
+    write_element(document.root(), &mut out);
+    out.extend_from_slice(document.epilogue());
+    out
+}
+
+fn write_element(element: &Element, out: &mut Vec<u8>) {
+    write_start_tag(element, out);
+    if element.is_self_closing() {
+        return;
+    }
+    for child in element.children() {
+        match child {
+            Node::Element(child) => write_element(child, out),
+            Node::Text(text) => write_text(text, out),
+            Node::Raw(bytes) => out.extend_from_slice(bytes),
+        }
+    }
+    out.extend_from_slice(element.raw_end());
+}
+
+fn write_start_tag(element: &Element, out: &mut Vec<u8>) {
+    let raw = element.raw_start();
+    let needs_preserve = element.role() == Role::Text
+        && element
+            .children()
+            .iter()
+            .filter_map(Node::as_text)
+            .any(|text| text.is_dirty() && text.preserve_space());
+
+    if !needs_preserve || raw.windows(9).any(|window| window == b"xml:space") {
+        out.extend_from_slice(raw);
+        return;
+    }
+
+    match raw.iter().rposition(|byte| *byte == b'>') {
+        Some(position) => {
+            out.extend_from_slice(&raw[..position]);
+            out.extend_from_slice(b" xml:space=\"preserve\"");
+            out.extend_from_slice(&raw[position..]);
+        }
+        None => out.extend_from_slice(raw),
+    }
+}
+
+fn write_text(text: &TextNode, out: &mut Vec<u8>) {
+    if text.is_dirty() {
+        escape_into(text.value(), out);
+    } else {
+        out.extend_from_slice(text.raw());
+    }
+}
+
+fn escape_into(value: &str, out: &mut Vec<u8>) {
+    for byte in value.bytes() {
+        match byte {
+            b'&' => out.extend_from_slice(b"&amp;"),
+            b'<' => out.extend_from_slice(b"&lt;"),
+            b'>' => out.extend_from_slice(b"&gt;"),
+            b'"' => out.extend_from_slice(b"&quot;"),
+            b'\'' => out.extend_from_slice(b"&apos;"),
+            other => out.push(other),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
     use crate::domain::document::Role;
@@ -486,5 +558,134 @@ mod tests {
         let document = parse(&xml);
         let paragraph = document.body().unwrap().blocks().next().unwrap();
         assert_eq!(paragraph.text(), "a & b");
+    }
+
+    #[test]
+    fn dirty_text_is_escaped() {
+        let xml = format!(
+            "{HEADER}<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body></w:document>"
+        );
+        let mut document = parse(&xml);
+        {
+            let text = find_first_dirty_target(document.body_mut().unwrap());
+            let node = text.children_mut()[0].as_text_mut().unwrap();
+            node.set_value("a & b <c> \"d\" 'e'".to_owned());
+        }
+        let out = serialize(&document);
+        let rendered = String::from_utf8(out).unwrap();
+        assert!(rendered.contains("a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;"));
+    }
+
+    fn find_first_dirty_target(element: &mut Element) -> &mut Element {
+        find_text(element).expect("a text node")
+    }
+
+    fn find_text(element: &mut Element) -> Option<&mut Element> {
+        if element.role() == Role::Text {
+            return Some(element);
+        }
+        for child in element.children_mut() {
+            if let Node::Element(child) = child {
+                if let Some(found) = find_text(child) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn preserve_space_is_added_for_edge_whitespace() {
+        let xml = format!(
+            "{HEADER}<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body></w:document>"
+        );
+        let mut document = parse(&xml);
+        let text = find_first_dirty_target(document.body_mut().unwrap());
+        let node = text.children_mut()[0].as_text_mut().unwrap();
+        node.set_value(" padded ".to_owned());
+        node.set_preserve_space(true);
+        let out = serialize(&document);
+        let rendered = String::from_utf8(out).unwrap();
+        assert!(rendered.contains("xml:space=\"preserve\""));
+    }
+
+    fn assert_bytes_equal(actual: &[u8], expected: &[u8], label: &str) {
+        if actual == expected {
+            return;
+        }
+        let index = actual
+            .iter()
+            .zip(expected)
+            .position(|(left, right)| left != right)
+            .unwrap_or_else(|| actual.len().min(expected.len()));
+        let start = index.saturating_sub(40);
+        let end = (index + 40).min(actual.len().min(expected.len()));
+        panic!(
+            "round trip differs for {label} at byte {index}\n expected: {:?}\n actual:   {:?}",
+            String::from_utf8_lossy(&expected[start..end]),
+            String::from_utf8_lossy(&actual[start..end]),
+        );
+    }
+
+    fn collect_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_files(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+
+    fn document_xml_from_docx(bytes: &[u8]) -> Option<Vec<u8>> {
+        let cursor = std::io::Cursor::new(bytes);
+        let mut archive = zip::ZipArchive::new(cursor).ok()?;
+        let mut file = archive.by_name("word/document.xml").ok()?;
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut out).ok()?;
+        Some(out)
+    }
+
+    #[test]
+    fn every_fixture_part_round_trips() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut files = Vec::new();
+        collect_files(&root, &mut files);
+
+        let mut checked = 0;
+        for file in files {
+            match file.extension().and_then(|extension| extension.to_str()) {
+                Some("docx") => {
+                    let bytes = std::fs::read(&file).unwrap();
+                    if let Some(xml) = document_xml_from_docx(&bytes) {
+                        let document = parse_part(&xml, "word/document.xml")
+                            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+                        assert_bytes_equal(
+                            &serialize(&document),
+                            &xml,
+                            &file.display().to_string(),
+                        );
+                        checked += 1;
+                    }
+                }
+                Some("xml") => {
+                    let xml = std::fs::read(&file).unwrap();
+                    let document = parse_part(&xml, "part.xml")
+                        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+                    assert_bytes_equal(&serialize(&document), &xml, &file.display().to_string());
+                    checked += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            checked >= 10,
+            "expected to check fixtures, checked {checked}"
+        );
     }
 }
