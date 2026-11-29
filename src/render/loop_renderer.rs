@@ -15,12 +15,12 @@
 //! wrap/unwrap document-shell approach, which is fragile because quick-xml may
 //! rewrite the wrapper XML in ways that break literal byte searches.
 
+use crate::Result;
 use crate::context::Context;
-use crate::engine::evaluator::{evaluate_to_plan_with_scope, EvalScope};
 use crate::engine::LoopExpansion;
+use crate::engine::evaluator::{EvalScope, evaluate_to_plan_with_scope};
 use crate::options::TemplateOptions;
 use crate::xml::text_plane::extract_text_plane;
-use crate::Result;
 
 use super::block::{extract_paragraphs_xml, insert_paragraphs, remove_paragraphs};
 use super::inline::apply_text_replacements;
@@ -304,8 +304,8 @@ mod tests {
 
     use super::*;
     use crate::engine::{LoopExpansion, LoopIteration};
-    use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
     use crate::syntax::Span;
+    use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
     use serde_json::json;
 
     fn make_var_node(path_str: &str, start: usize, end: usize) -> Node {
@@ -723,8 +723,8 @@ mod row_expansion_tests {
 
     use super::*;
     use crate::engine::{LoopIteration, TableRowLoopExpansion};
-    use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
     use crate::syntax::Span;
+    use crate::syntax::ast::{Expression, Node, Path, PathSegment, VariableNode};
     use serde_json::json;
 
     fn make_var(path_str: &str, start: usize, end: usize) -> Node {

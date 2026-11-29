@@ -4,8 +4,8 @@
 //! user-supplied string) must pass through [`is_safe_part_name`] before being
 //! used further. This ensures higher layers never see hostile paths.
 
-use crate::package::PackageError;
 use crate::Result;
+use crate::package::PackageError;
 
 /// Return `true` if `name` is a safe DOCX part name.
 ///
@@ -40,10 +40,10 @@ pub fn is_safe_part_name(name: &str) -> bool {
 
     // Windows drive-letter prefix (e.g. "C:")
     let mut chars = name.chars();
-    if let (Some(c), Some(':')) = (chars.next(), chars.next()) {
-        if c.is_ascii_alphabetic() {
-            return false;
-        }
+    if let (Some(c), Some(':')) = (chars.next(), chars.next())
+        && c.is_ascii_alphabetic()
+    {
+        return false;
     }
 
     // Traverse-component check: reject any segment that is exactly ".."

@@ -16,9 +16,9 @@
 //! repairing the original bytes are returned unchanged, so documents without
 //! template syntax are never re-serialized.
 
-use crate::xml::names::is_w_element;
-use crate::xml::XmlError;
 use crate::Result;
+use crate::xml::XmlError;
+use crate::xml::names::is_w_element;
 use quick_xml::events::Event;
 use quick_xml::{Reader, Writer};
 
@@ -67,18 +67,16 @@ pub(crate) fn repair_document_structure(xml: &[u8]) -> Result<Vec<u8>> {
 
         match &event {
             Event::Start(e) => {
-                let name = std::str::from_utf8(e.name().as_ref())
-                    .unwrap_or("")
-                    .to_string();
+                let name = e.name().as_ref().to_string();
                 depth += 1;
 
                 if is_w_element(&name, "body") {
                     body_depth = Some(depth);
                     body_has_content = false;
-                } else if let Some(body) = body_depth {
-                    if depth == body + 1 {
-                        body_has_content = true;
-                    }
+                } else if let Some(body) = body_depth
+                    && depth == body + 1
+                {
+                    body_has_content = true;
                 }
 
                 if is_w_element(&name, "tc") {
@@ -96,14 +94,12 @@ pub(crate) fn repair_document_structure(xml: &[u8]) -> Result<Vec<u8>> {
                 }
             }
             Event::Empty(e) => {
-                let name = std::str::from_utf8(e.name().as_ref())
-                    .unwrap_or("")
-                    .to_string();
+                let name = e.name().as_ref().to_string();
 
-                if let Some(body) = body_depth {
-                    if depth == body {
-                        body_has_content = true;
-                    }
+                if let Some(body) = body_depth
+                    && depth == body
+                {
+                    body_has_content = true;
                 }
 
                 if is_w_element(&name, "tc") {
@@ -118,9 +114,7 @@ pub(crate) fn repair_document_structure(xml: &[u8]) -> Result<Vec<u8>> {
                 }
             }
             Event::End(e) => {
-                let name = std::str::from_utf8(e.name().as_ref())
-                    .unwrap_or("")
-                    .to_string();
+                let name = e.name().as_ref().to_string();
 
                 if is_w_element(&name, "tc") {
                     changed |= close_cell(&mut cells, &mut main, event.clone())?;
@@ -188,9 +182,7 @@ fn write_empty_cell(
         .write_event(Event::Start(start.to_owned()))
         .map_err(write_error)?;
     writer.get_mut().extend_from_slice(EMPTY_PARAGRAPH);
-    let end = quick_xml::events::BytesEnd::new(
-        String::from_utf8_lossy(start.name().as_ref()).into_owned(),
-    );
+    let end = quick_xml::events::BytesEnd::new(start.name().as_ref().to_string());
     writer.write_event(Event::End(end)).map_err(write_error)
 }
 

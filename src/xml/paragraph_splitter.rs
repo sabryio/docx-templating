@@ -17,8 +17,8 @@
 //! The target paragraph is then replaced by N reconstructed paragraphs using
 //! the collected structural pieces.
 
-use crate::xml::names::is_w_element;
 use crate::xml::XmlError;
+use crate::xml::names::is_w_element;
 use quick_xml::events::Event;
 use quick_xml::{Reader, Writer};
 
@@ -142,7 +142,7 @@ fn parse_target_paragraph(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 match phase {
                     Phase::Scanning => {
@@ -193,7 +193,7 @@ fn parse_target_paragraph(
             }
             Ok(Event::Empty(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if phase == Phase::InPara {
                     let event_end = reader.buffer_position();

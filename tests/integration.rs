@@ -119,10 +119,12 @@ fn write_part_rejects_path_traversal() {
     let mut writer = ZipPackageWriter::new(cursor);
     let result = writer.write_part("../evil.xml", b"bad");
     assert!(result.is_err());
-    assert!(result
-        .unwrap_err()
-        .to_string()
-        .contains("unsupported ZIP entry"));
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported ZIP entry")
+    );
 }
 
 // ── Template rendering with conditionals ─────────────────────────────────────

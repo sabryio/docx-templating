@@ -5,9 +5,9 @@ use std::io::{Cursor, Seek, Write};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
+use crate::Result;
 use crate::package::validation::validate_part_name;
 use crate::package::{PackageError, PackageSource, PackageWriter};
-use crate::Result;
 
 /// A DOCX package writer backed by a ZIP archive.
 ///
@@ -77,12 +77,11 @@ impl<W: Write + Seek> PackageWriter for ZipPackageWriter<W> {
         // verbatim without decompressing and recompressing it.
         if let Some(raw) = source.raw_archive_bytes() {
             let cursor = Cursor::new(raw);
-            if let Ok(mut archive) = ZipArchive::new(cursor) {
-                if let Ok(zip_file) = archive.by_name(name) {
-                    if self.zip.raw_copy_file(zip_file).is_ok() {
-                        return Ok(());
-                    }
-                }
+            if let Ok(mut archive) = ZipArchive::new(cursor)
+                && let Ok(zip_file) = archive.by_name(name)
+                && self.zip.raw_copy_file(zip_file).is_ok()
+            {
+                return Ok(());
             }
             // Raw copy failed — fall through to the safe path below.
         }

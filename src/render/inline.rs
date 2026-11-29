@@ -2,10 +2,10 @@
 //!
 //! Handles replacing text within existing XML nodes based on the render plan.
 
+use crate::Result;
 use crate::engine::TextReplacement;
 use crate::options::LineBreakPolicy;
 use crate::xml::text_plane::TextPlane;
-use crate::Result;
 use std::collections::HashMap;
 
 /// Apply text replacements to XML.

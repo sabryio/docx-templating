@@ -9,7 +9,7 @@
 //! - **ZIP loader**: `ZipPackageSource::from_bytes` on arbitrary byte slices
 //! - **Path resolver**: `Context::from_json` + path resolution on arbitrary JSON + path strings
 
-use docx_templater::{package::ZipPackageSource, syntax, Context};
+use docx_templater::{Context, package::ZipPackageSource, syntax};
 use proptest::prelude::*;
 use serde_json::Value;
 

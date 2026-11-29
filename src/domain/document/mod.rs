@@ -690,11 +690,12 @@ mod tests {
         ]))]);
         let clone = original.clone();
         let cell = clone.cells().next().unwrap();
-        assert!(cell
-            .children()
-            .iter()
-            .filter_map(Node::as_element)
-            .any(|element| element.role() == Role::CellProps));
+        assert!(
+            cell.children()
+                .iter()
+                .filter_map(Node::as_element)
+                .any(|element| element.role() == Role::CellProps)
+        );
     }
 
     #[test]

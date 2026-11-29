@@ -13,7 +13,7 @@
 
 use std::ops::Range;
 
-use crate::domain::document::projection::{project, Projection, ProjectionError, ResolvedSlice};
+use crate::domain::document::projection::{Projection, ProjectionError, ResolvedSlice, project};
 use crate::domain::document::{Document, Element, Node, Role};
 use crate::syntax::ast::{Expression, Node as AstNode};
 use crate::syntax::parse_expression;
@@ -548,22 +548,22 @@ fn marker_sites(
     let mut sites = Vec::new();
 
     for (index, paragraph) in paragraphs.iter().enumerate() {
-        if let Some(row_index) = paragraph.enclosing_row {
-            if let Some((tag, span, marker_paragraph)) = &row_tags[row_index] {
-                if *marker_paragraph == index && !emitted_rows[row_index] {
-                    emitted_rows[row_index] = true;
-                    let row = &rows[row_index];
-                    sites.push(TagSite {
-                        paragraph: index,
-                        path: row.path.clone(),
-                        index: sibling_index(&row.path),
-                        scope: Scope::Rows(row.table_path.clone()),
-                        span: span.clone(),
-                        tag: tag.clone(),
-                    });
-                }
-                continue;
+        if let Some(row_index) = paragraph.enclosing_row
+            && let Some((tag, span, marker_paragraph)) = &row_tags[row_index]
+        {
+            if *marker_paragraph == index && !emitted_rows[row_index] {
+                emitted_rows[row_index] = true;
+                let row = &rows[row_index];
+                sites.push(TagSite {
+                    paragraph: index,
+                    path: row.path.clone(),
+                    index: sibling_index(&row.path),
+                    scope: Scope::Rows(row.table_path.clone()),
+                    span: span.clone(),
+                    tag: tag.clone(),
+                });
             }
+            continue;
         }
 
         match classify_paragraph(
@@ -683,17 +683,17 @@ fn match_blocks(
                 has_else: open.else_site.is_some(),
             },
             Tag::ForStart { item, iterable } => {
-                if let Scope::Blocks(container) = &open.site.scope {
-                    if let Some(info) = containers.iter().find(|info| &info.path == container) {
-                        let wraps_table = then_body
-                            .clone()
-                            .any(|index| info.tables.get(index).copied().unwrap_or(false));
-                        if wraps_table {
-                            return Err(BindingError::LoopWrapsTable {
-                                part: part.to_owned(),
-                                span: open.site.span.clone(),
-                            });
-                        }
+                if let Scope::Blocks(container) = &open.site.scope
+                    && let Some(info) = containers.iter().find(|info| &info.path == container)
+                {
+                    let wraps_table = then_body
+                        .clone()
+                        .any(|index| info.tables.get(index).copied().unwrap_or(false));
+                    if wraps_table {
+                        return Err(BindingError::LoopWrapsTable {
+                            part: part.to_owned(),
+                            span: open.site.span.clone(),
+                        });
                     }
                 }
                 BlockKind::Loop {
@@ -746,12 +746,12 @@ fn collect_inline(
     let mut marker_paragraphs = vec![false; paragraphs.len()];
     for site in sites {
         marker_paragraphs[site.paragraph] = true;
-        if let Scope::Rows(_) = site.scope {
-            if let Some(row_index) = rows.iter().position(|row| row.path == site.path) {
-                for (index, paragraph) in paragraphs.iter().enumerate() {
-                    if paragraph.enclosing_row == Some(row_index) {
-                        marker_paragraphs[index] = true;
-                    }
+        if let Scope::Rows(_) = site.scope
+            && let Some(row_index) = rows.iter().position(|row| row.path == site.path)
+        {
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                if paragraph.enclosing_row == Some(row_index) {
+                    marker_paragraphs[index] = true;
                 }
             }
         }
@@ -903,37 +903,35 @@ fn parse_tag(raw: &RawTag, text: &str, offset: usize, part: &str) -> Result<Tag,
         return Ok(Tag::ForEnd);
     }
 
-    if let Some(rest) = inner.strip_prefix("if") {
-        if rest.starts_with(char::is_whitespace) {
-            let expression =
-                parse_expression(rest.trim()).map_err(|error| BindingError::Syntax {
-                    part: part.to_owned(),
-                    message: format!("in `{{% {inner} %}}`: {error}"),
-                })?;
-            return Ok(Tag::IfStart(expression));
-        }
+    if let Some(rest) = inner.strip_prefix("if")
+        && rest.starts_with(char::is_whitespace)
+    {
+        let expression = parse_expression(rest.trim()).map_err(|error| BindingError::Syntax {
+            part: part.to_owned(),
+            message: format!("in `{{% {inner} %}}`: {error}"),
+        })?;
+        return Ok(Tag::IfStart(expression));
     }
 
-    if let Some(rest) = inner.strip_prefix("for") {
-        if rest.starts_with(char::is_whitespace) {
-            let body = rest.trim();
-            let Some((item, iterable)) = body.split_once(" in ") else {
-                return Err(unexpected(part, offset, raw));
-            };
-            let item = item.trim();
-            if !is_identifier(item) {
-                return Err(unexpected(part, offset, raw));
-            }
-            let iterable =
-                parse_expression(iterable.trim()).map_err(|error| BindingError::Syntax {
-                    part: part.to_owned(),
-                    message: format!("in `{{% {inner} %}}`: {error}"),
-                })?;
-            return Ok(Tag::ForStart {
-                item: item.to_owned(),
-                iterable,
-            });
+    if let Some(rest) = inner.strip_prefix("for")
+        && rest.starts_with(char::is_whitespace)
+    {
+        let body = rest.trim();
+        let Some((item, iterable)) = body.split_once(" in ") else {
+            return Err(unexpected(part, offset, raw));
+        };
+        let item = item.trim();
+        if !is_identifier(item) {
+            return Err(unexpected(part, offset, raw));
         }
+        let iterable = parse_expression(iterable.trim()).map_err(|error| BindingError::Syntax {
+            part: part.to_owned(),
+            message: format!("in `{{% {inner} %}}`: {error}"),
+        })?;
+        return Ok(Tag::ForStart {
+            item: item.to_owned(),
+            iterable,
+        });
     }
 
     Err(unexpected(part, offset, raw))
@@ -1059,10 +1057,10 @@ impl Collector {
             }
         }
 
-        if let Some(index) = row_index {
-            if element.role() == Role::Row {
-                self.rows[index].text_end = self.text.len();
-            }
+        if let Some(index) = row_index
+            && element.role() == Role::Row
+        {
+            self.rows[index].text_end = self.text.len();
         }
     }
 }

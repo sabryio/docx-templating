@@ -5,9 +5,9 @@ use std::path::Path;
 
 use zip::ZipArchive;
 
+use crate::Result;
 use crate::package::validation::is_safe_part_name;
 use crate::package::{PackageError, PackageSource};
-use crate::Result;
 
 /// Maximum uncompressed size (in bytes) allowed per ZIP entry.
 ///
@@ -73,7 +73,10 @@ impl ZipPackageSource {
                 .by_index_raw(i)
                 .map_err(|_| PackageError::MalformedArchive)?;
 
-            let name = entry.name().to_owned();
+            let name = entry
+                .name()
+                .map_err(|_| PackageError::MalformedArchive)?
+                .into_owned();
 
             // Skip directory entries (they end with '/')
             if name.ends_with('/') {

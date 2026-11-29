@@ -13,9 +13,9 @@
 
 use std::ops::Range;
 
-use crate::domain::document::projection::{project, text_node_mut, ResolvedSlice};
+use crate::domain::document::projection::{ResolvedSlice, project, text_node_mut};
 use crate::domain::document::{
-    empty_row, normalize_element, Document, Element, Node, Role, TextNode,
+    Document, Element, Node, Role, TextNode, empty_row, normalize_element,
 };
 
 /// A child index path from the root of the subtree a plan applies to.
@@ -478,23 +478,23 @@ fn remove_children(container: &mut Element, indices: &[usize]) {
 fn clear_row(row: &Element, prefix: &str) -> Element {
     let mut row = row.clone();
     for child in row.children_mut() {
-        if let Node::Element(cell) = child {
-            if cell.role() == Role::Cell {
-                let properties: Vec<Node> = cell
-                    .children()
-                    .iter()
-                    .filter(|node| {
-                        node.as_element()
-                            .is_some_and(|element| element.role().is_property())
-                    })
-                    .cloned()
-                    .collect();
-                let mut new_children = properties;
-                new_children.push(Node::Element(crate::domain::document::empty_paragraph(
-                    prefix,
-                )));
-                *cell.children_mut() = new_children;
-            }
+        if let Node::Element(cell) = child
+            && cell.role() == Role::Cell
+        {
+            let properties: Vec<Node> = cell
+                .children()
+                .iter()
+                .filter(|node| {
+                    node.as_element()
+                        .is_some_and(|element| element.role().is_property())
+                })
+                .cloned()
+                .collect();
+            let mut new_children = properties;
+            new_children.push(Node::Element(crate::domain::document::empty_paragraph(
+                prefix,
+            )));
+            *cell.children_mut() = new_children;
         }
     }
     row
@@ -911,11 +911,11 @@ fn split_paragraph(
 }
 
 fn truncate_text(element: &mut Element, child_index: usize, node_index: usize, offset: usize) {
-    if let Some(Node::Element(text)) = element.children_mut().get_mut(child_index) {
-        if let Some(Node::Text(node)) = text.children_mut().get_mut(node_index) {
-            let value = node.value().to_owned();
-            node.set_value(value.get(..offset).unwrap_or_default().to_owned());
-        }
+    if let Some(Node::Element(text)) = element.children_mut().get_mut(child_index)
+        && let Some(Node::Text(node)) = text.children_mut().get_mut(node_index)
+    {
+        let value = node.value().to_owned();
+        node.set_value(value.get(..offset).unwrap_or_default().to_owned());
     }
 }
 
@@ -939,13 +939,13 @@ impl BookmarkCounter {
     }
 
     fn remap(&mut self, element: &mut Element) {
-        if is_bookmark(element.name()) {
-            if let Some(id) = bookmark_id(element.raw_start()) {
-                let new_id = self.next;
-                self.next = self.next.saturating_add(1);
-                let raw = rewrite_bookmark_id(element.raw_start(), id, new_id);
-                element.set_raw_start(raw);
-            }
+        if is_bookmark(element.name())
+            && let Some(id) = bookmark_id(element.raw_start())
+        {
+            let new_id = self.next;
+            self.next = self.next.saturating_add(1);
+            let raw = rewrite_bookmark_id(element.raw_start(), id, new_id);
+            element.set_raw_start(raw);
         }
         for child in element.children_mut() {
             if let Node::Element(child) = child {
@@ -983,10 +983,10 @@ fn highest_bookmark_id(root: &Element) -> u32 {
 }
 
 fn walk_bookmarks(element: &Element, highest: &mut u32) {
-    if is_bookmark(element.name()) {
-        if let Some(id) = bookmark_id(element.raw_start()) {
-            *highest = (*highest).max(id);
-        }
+    if is_bookmark(element.name())
+        && let Some(id) = bookmark_id(element.raw_start())
+    {
+        *highest = (*highest).max(id);
     }
     for child in element.children() {
         if let Node::Element(child) = child {
@@ -1282,22 +1282,26 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].text(), "Hello a");
         assert_eq!(blocks[1].text(), "b world");
-        assert!(blocks[0].children().iter().any(|node| node
-            .as_element()
-            .is_some_and(|e| e.role() == Role::ParagraphProps)));
-        assert!(blocks[1].children().iter().any(|node| node
-            .as_element()
-            .is_some_and(|e| e.role() == Role::ParagraphProps)));
-        assert!(blocks[1]
-            .children()
-            .iter()
-            .filter_map(Node::as_element)
-            .any(|element| element.role() == Role::Run
-                && element
-                    .children()
-                    .iter()
-                    .filter_map(Node::as_element)
-                    .any(|child| child.role() == Role::RunProps)));
+        assert!(blocks[0].children().iter().any(|node| {
+            node.as_element()
+                .is_some_and(|e| e.role() == Role::ParagraphProps)
+        }));
+        assert!(blocks[1].children().iter().any(|node| {
+            node.as_element()
+                .is_some_and(|e| e.role() == Role::ParagraphProps)
+        }));
+        assert!(
+            blocks[1]
+                .children()
+                .iter()
+                .filter_map(Node::as_element)
+                .any(|element| element.role() == Role::Run
+                    && element
+                        .children()
+                        .iter()
+                        .filter_map(Node::as_element)
+                        .any(|child| child.role() == Role::RunProps))
+        );
     }
 
     #[test]

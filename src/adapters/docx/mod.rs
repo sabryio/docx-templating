@@ -7,8 +7,8 @@
 #![allow(dead_code)]
 
 use crate::domain::document::{Document, Element, Node, Role, TextNode};
-use quick_xml::events::Event;
 use quick_xml::Reader;
+use quick_xml::events::Event;
 
 /// An error raised while reading a part.
 #[derive(Debug, thiserror::Error)]
@@ -105,11 +105,10 @@ pub(crate) fn parse_part(input: &[u8], part: &str) -> Result<Document, ParseErro
                 builder.attach_element(element)?;
             }
             Event::Text(text) => {
-                let value = text.decode().map_err(|error| ParseError::Malformed {
-                    part: part.to_owned(),
-                    message: error.to_string(),
-                })?;
-                let node = Node::Text(TextNode::original(raw.to_vec(), value.into_owned()));
+                // quick-xml 0.42: BytesText derefs to &str; entity references
+                // arrive as separate GeneralRef events, so this is plain text.
+                let value: &str = text.as_ref();
+                let node = Node::Text(TextNode::original(raw.to_vec(), value.to_owned()));
                 builder.attach_content(node, raw)?;
             }
             Event::GeneralRef(reference) => {
@@ -197,7 +196,7 @@ impl Builder {
 }
 
 fn element_name(element: &quick_xml::events::BytesStart<'_>) -> String {
-    String::from_utf8_lossy(element.name().as_ref()).into_owned()
+    element.name().as_ref().to_string()
 }
 
 /// Assign a structural role from the qualified element name.
@@ -226,8 +225,9 @@ fn classify(name: &str) -> Role {
 }
 
 /// Decode a general or character reference such as `amp` or `#65`.
-fn decode_reference(content: &[u8]) -> String {
-    let text = String::from_utf8_lossy(content);
+///
+/// In quick-xml 0.42, `BytesRef` derefs to `&str`, so this takes `&str` directly.
+fn decode_reference(text: &str) -> String {
     if let Some(hex) = text.strip_prefix("#x").or_else(|| text.strip_prefix("#X")) {
         return u32::from_str_radix(hex, 16)
             .ok()
@@ -243,7 +243,7 @@ fn decode_reference(content: &[u8]) -> String {
             .map(|character| character.to_string())
             .unwrap_or_else(|| format!("&{text};"));
     }
-    match text.as_ref() {
+    match text {
         "amp" => "&".to_owned(),
         "lt" => "<".to_owned(),
         "gt" => ">".to_owned(),
@@ -254,13 +254,14 @@ fn decode_reference(content: &[u8]) -> String {
 }
 
 /// Decode the inner text of a CDATA section.
-fn decode_cdata(content: &[u8]) -> String {
-    let text = String::from_utf8_lossy(content);
-    let trimmed = text
+///
+/// In quick-xml 0.42, the CDATA event content derefs to `&str`.
+fn decode_cdata(content: &str) -> String {
+    content
         .strip_prefix("<![CDATA[")
         .and_then(|rest| rest.strip_suffix("]]>"))
-        .unwrap_or(&text);
-    trimmed.to_owned()
+        .unwrap_or(content)
+        .to_owned()
 }
 
 /// Find the prefix bound to the WordprocessingML namespace on the root element.
@@ -532,10 +533,10 @@ mod tests {
 
     #[test]
     fn numeric_character_reference_is_decoded() {
-        assert_eq!(decode_reference(b"#65"), "A");
-        assert_eq!(decode_reference(b"#x41"), "A");
-        assert_eq!(decode_reference(b"amp"), "&");
-        assert_eq!(decode_reference(b"unknown"), "&unknown;");
+        assert_eq!(decode_reference("#65"), "A");
+        assert_eq!(decode_reference("#x41"), "A");
+        assert_eq!(decode_reference("amp"), "&");
+        assert_eq!(decode_reference("unknown"), "&unknown;");
     }
 
     #[test]
@@ -585,10 +586,10 @@ mod tests {
             return Some(element);
         }
         for child in element.children_mut() {
-            if let Node::Element(child) = child {
-                if let Some(found) = find_text(child) {
-                    return Some(found);
-                }
+            if let Node::Element(child) = child
+                && let Some(found) = find_text(child)
+            {
+                return Some(found);
             }
         }
         None

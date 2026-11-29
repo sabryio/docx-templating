@@ -13,10 +13,10 @@
 //! from character offsets back to the original XML `<w:t>` nodes, enabling
 //! precise replacement operations.
 
-use crate::xml::names::is_w_element;
 use crate::xml::XmlError;
-use quick_xml::events::Event;
+use crate::xml::names::is_w_element;
 use quick_xml::Reader;
+use quick_xml::events::Event;
 
 /// Index identifying a `<w:t>` element within a paragraph.
 ///
@@ -258,7 +258,7 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     current_row_text_start = Some(plane.text.len());
@@ -272,7 +272,7 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
             }
             Ok(Event::End(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "t") {
                     in_text_node = false;
@@ -300,38 +300,47 @@ pub(crate) fn extract_text_plane_impl(xml: &[u8], part: &str) -> crate::Result<T
                 }
             }
             Ok(Event::Text(ref e)) if in_text_node => {
-                // decode() decodes the text
-                let text = e.decode().map_err(|err| XmlError::Malformed {
-                    part: part.to_owned(),
-                    source: quick_xml::Error::Encoding(err),
-                })?;
-
-                plane.append_text(&text, node_counter);
+                // In quick-xml 0.42, BytesText derefs to &str directly.
+                // Reader-produced Text events never contain raw `&` or `<`;
+                // entity references arrive as separate GeneralRef events.
+                plane.append_text(e.as_ref(), node_counter);
             }
             Ok(Event::GeneralRef(ref e)) if in_text_node => {
                 // Handle entity references like &amp;, &lt;, &gt;, etc.
-                let entity_name = e.decode().map_err(|err| XmlError::Malformed {
-                    part: part.to_owned(),
-                    source: quick_xml::Error::Encoding(err),
-                })?;
-
-                let entity_char = match entity_name.as_ref() {
-                    "amp" => "&",
-                    "lt" => "<",
-                    "gt" => ">",
-                    "quot" => "\"",
-                    "apos" => "'",
-                    _ => {
-                        // Unknown entity reference - return error
-                        return Err(XmlError::UnexpectedStructure {
+                // In quick-xml 0.42, BytesRef derefs to &str (the reference name).
+                // Character references (&#num; / &#xhex;) are resolved via resolve_char_ref().
+                let entity_text: std::borrow::Cow<str> = if e.is_char_ref() {
+                    let ch = e
+                        .resolve_char_ref()
+                        .map_err(|source| XmlError::Malformed {
                             part: part.to_owned(),
-                            message: format!("Unknown entity reference: &{};", entity_name),
+                            source,
+                        })?
+                        .ok_or_else(|| XmlError::UnexpectedStructure {
+                            part: part.to_owned(),
+                            message: format!("Unresolvable character reference: &{};", e.as_ref()),
+                        })?;
+                    let mut buf = [0u8; 4];
+                    std::borrow::Cow::Owned(ch.encode_utf8(&mut buf).to_owned())
+                } else {
+                    let resolved = match e.as_ref() {
+                        "amp" => "&",
+                        "lt" => "<",
+                        "gt" => ">",
+                        "quot" => "\"",
+                        "apos" => "'",
+                        other => {
+                            return Err(XmlError::UnexpectedStructure {
+                                part: part.to_owned(),
+                                message: format!("Unknown entity reference: &{};", other),
+                            }
+                            .into());
                         }
-                        .into());
-                    }
+                    };
+                    std::borrow::Cow::Borrowed(resolved)
                 };
 
-                plane.append_text(entity_char, node_counter);
+                plane.append_text(&entity_text, node_counter);
             }
             Ok(Event::Eof) => {
                 // If we hit EOF while inside a text node, the XML is malformed

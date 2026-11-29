@@ -7,8 +7,8 @@ use crate::options::TemplateOptions;
 use crate::package::{PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter};
 use crate::rendered::RenderedDocument;
 use crate::syntax::ast::Node;
-use crate::xml::text_plane::{extract_text_plane, TextPlane};
-use crate::{syntax, Result};
+use crate::xml::text_plane::{TextPlane, extract_text_plane};
+use crate::{Result, syntax};
 use std::io::Read;
 use std::path::Path;
 

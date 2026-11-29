@@ -32,10 +32,10 @@ pub const W_NAMESPACE: &str = "http://schemas.openxmlformats.org/wordprocessingm
 /// ```
 pub fn is_w_element(name: &str, local: &str) -> bool {
     // Expanded form: {namespace}localname
-    if let Some(rest) = name.strip_prefix('{') {
-        if let Some((ns, elem)) = rest.split_once('}') {
-            return ns == W_NAMESPACE && elem == local;
-        }
+    if let Some(rest) = name.strip_prefix('{')
+        && let Some((ns, elem)) = rest.split_once('}')
+    {
+        return ns == W_NAMESPACE && elem == local;
     }
 
     // Qualified form: w:localname

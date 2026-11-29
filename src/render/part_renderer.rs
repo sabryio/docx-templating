@@ -3,10 +3,10 @@
 //! Coordinates loop expansion, inline text replacements, and block-level
 //! operations.
 
+use crate::Result;
 use crate::engine::{LoopExpansion, RenderPlan, TableRowLoopExpansion, TextReplacement};
 use crate::options::TemplateOptions;
 use crate::xml::text_plane::TextPlane;
-use crate::Result;
 use std::borrow::Cow;
 
 use super::{

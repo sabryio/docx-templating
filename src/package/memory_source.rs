@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use crate::package::PackageSource;
 use crate::Result;
+use crate::package::PackageSource;
 
 /// A DOCX package stored entirely in memory.
 ///

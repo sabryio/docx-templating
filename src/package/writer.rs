@@ -1,7 +1,7 @@
 //! `PackageWriter` trait — abstract write access to a DOCX/OPC package.
 
-use crate::package::PackageSource;
 use crate::Result;
+use crate::package::PackageSource;
 
 /// Write access to a DOCX package (ZIP/OPC archive).
 ///

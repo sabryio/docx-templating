@@ -401,8 +401,8 @@ mod tests {
 
     #[test]
     fn add_loop_expansion_appended() {
-        use crate::syntax::ast::{Expression, ForNode, Node, Path};
         use crate::syntax::Span;
+        use crate::syntax::ast::{Expression, ForNode, Node, Path};
 
         let iteration = LoopIteration {
             item_value: serde_json::json!("hello"),

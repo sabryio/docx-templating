@@ -10,9 +10,9 @@
 //! All replacement text is XML-escaped automatically.
 
 use crate::options::LineBreakPolicy;
+use crate::xml::XmlError;
 use crate::xml::names::is_w_element;
 use crate::xml::text_plane::XmlNodeId;
-use crate::xml::XmlError;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashMap;
@@ -98,7 +98,7 @@ fn build_node_index(xml: &[u8], part: &str) -> crate::Result<HashMap<XmlNodeId, 
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "p") {
                     node_counter = 0; // Reset at paragraph boundary
@@ -109,7 +109,7 @@ fn build_node_index(xml: &[u8], part: &str) -> crate::Result<HashMap<XmlNodeId, 
             }
             Ok(Event::End(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "t") {
                     in_text_node = false;
@@ -168,7 +168,7 @@ fn rewrite_with_replacements(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "t") {
                     in_text_node = true;
@@ -209,7 +209,7 @@ fn rewrite_with_replacements(
             }
             Ok(Event::End(ref e)) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "t") {
                     in_text_node = false;

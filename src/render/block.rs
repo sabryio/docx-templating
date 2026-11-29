@@ -6,15 +6,15 @@
 //! extracting body paragraphs as a reusable XML fragment for loop cloning, and
 //! splicing expanded paragraphs back into the document.
 
+use crate::Result;
 use crate::engine::TextReplacement;
 use crate::options::LineBreakPolicy;
+use crate::xml::XmlError;
 use crate::xml::names::is_w_element;
 use crate::xml::text_plane::TextPlane;
-use crate::xml::XmlError;
-use crate::Result;
-use quick_xml::events::Event;
 use quick_xml::Reader;
 use quick_xml::Writer;
+use quick_xml::events::Event;
 use std::io::Cursor;
 
 use super::inline::apply_text_replacements;
@@ -68,7 +68,7 @@ pub(crate) fn remove_paragraphs(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "p") {
                     if let Some(depth) = suppressing.as_mut() {
@@ -94,7 +94,7 @@ pub(crate) fn remove_paragraphs(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 // A self-closing <w:p/> counts as a complete paragraph.
                 if is_w_element(name_str, "p") && suppressing.is_none() {
@@ -117,7 +117,7 @@ pub(crate) fn remove_paragraphs(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "p") {
                     match suppressing.as_mut() {
@@ -202,7 +202,7 @@ pub(crate) fn extract_paragraphs_xml(xml: &[u8], indices: &[usize]) -> Result<Ve
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "p") {
                     if let Some(depth) = capturing.as_mut() {
@@ -224,7 +224,7 @@ pub(crate) fn extract_paragraphs_xml(xml: &[u8], indices: &[usize]) -> Result<Ve
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
                 if is_w_element(name_str, "p") && capturing.is_none() {
                     if indices.contains(&para_counter) {
                         // Self-closing <w:p/> — capture the single event.
@@ -246,7 +246,7 @@ pub(crate) fn extract_paragraphs_xml(xml: &[u8], indices: &[usize]) -> Result<Ve
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
                 if is_w_element(name_str, "p") {
                     match capturing.as_mut() {
                         Some(depth) if *depth > 0 => {
@@ -340,7 +340,7 @@ pub(crate) fn insert_paragraphs(
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "p") {
                     if nesting == 0 && para_counter == before_index && !inserted {
@@ -360,7 +360,7 @@ pub(crate) fn insert_paragraphs(
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
                 if is_w_element(name_str, "p") && nesting == 0 {
                     if para_counter == before_index && !inserted {
                         writer.get_mut().extend_from_slice(new_xml);
@@ -375,7 +375,7 @@ pub(crate) fn insert_paragraphs(
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
                 if is_w_element(name_str, "p") && nesting > 0 {
                     nesting -= 1;
                 }
@@ -735,7 +735,7 @@ pub(crate) fn extract_rows_xml(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>>
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     if let Some(depth) = capturing.as_mut() {
@@ -756,7 +756,7 @@ pub(crate) fn extract_rows_xml(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>>
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") && capturing.is_none() {
                     if indices.contains(&row_counter) {
@@ -778,7 +778,7 @@ pub(crate) fn extract_rows_xml(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>>
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     match capturing.as_mut() {
@@ -866,7 +866,7 @@ pub(crate) fn remove_rows(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     if let Some(depth) = suppressing.as_mut() {
@@ -889,7 +889,7 @@ pub(crate) fn remove_rows(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") && suppressing.is_none() {
                     if indices.contains(&row_counter) {
@@ -908,7 +908,7 @@ pub(crate) fn remove_rows(xml: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     match suppressing.as_mut() {
@@ -987,7 +987,7 @@ pub(crate) fn insert_rows(xml: &[u8], before_index: usize, new_xml: &[u8]) -> Re
         match &event {
             Event::Start(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") {
                     if nesting == 0 && row_counter == before_index && !inserted {
@@ -1006,7 +1006,7 @@ pub(crate) fn insert_rows(xml: &[u8], before_index: usize, new_xml: &[u8]) -> Re
             }
             Event::Empty(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") && nesting == 0 {
                     if row_counter == before_index && !inserted {
@@ -1022,7 +1022,7 @@ pub(crate) fn insert_rows(xml: &[u8], before_index: usize, new_xml: &[u8]) -> Re
             }
             Event::End(e) => {
                 let name = e.name();
-                let name_str = std::str::from_utf8(name.as_ref()).unwrap_or("");
+                let name_str = name.as_ref();
 
                 if is_w_element(name_str, "tr") && nesting > 0 {
                     nesting -= 1;

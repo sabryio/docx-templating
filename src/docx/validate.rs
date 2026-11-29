@@ -4,9 +4,9 @@
 //! library to process it. This runs at template-load time (fail-fast behaviour),
 //! not during rendering.
 
+use crate::Result;
 use crate::docx::parts::REQUIRED_PARTS;
 use crate::package::PackageError;
-use crate::Result;
 
 /// Validate that `part_names` contains every required DOCX part.
 ///

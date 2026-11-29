@@ -5,7 +5,7 @@
 use crate::context::Context;
 use crate::engine::plan::{LoopIteration, RenderPlan, TextReplacement};
 use crate::engine::{
-    conversion::value_to_string, path::resolve_path, truthiness::is_truthy, RenderError,
+    RenderError, conversion::value_to_string, path::resolve_path, truthiness::is_truthy,
 };
 use crate::options::{MissingValuePolicy, TemplateOptions};
 use crate::syntax::ast::{Expression, Node, Path, PathSegment};
@@ -65,14 +65,13 @@ impl<'a> EvalScope<'a> {
         // remainder against the item value rather than the outer context.
         if let (Some((name, val)), Some(PathSegment::Field(first))) =
             (self.loop_item, path.segments.first())
+            && first == name
         {
-            if first == name {
-                let tail = Path::new(path.segments[1..].to_vec());
-                if tail.segments.is_empty() {
-                    return Ok(Some(val));
-                }
-                return resolve_path(val, &tail);
+            let tail = Path::new(path.segments[1..].to_vec());
+            if tail.segments.is_empty() {
+                return Ok(Some(val));
             }
+            return resolve_path(val, &tail);
         }
 
         resolve_path(self.context.root(), path)
@@ -788,8 +787,8 @@ pub(crate) fn shift_ast_spans(nodes: &[Node], delta: usize) -> Vec<Node> {
 }
 
 fn shift_node(node: &Node, delta: usize) -> Node {
-    use crate::syntax::ast::{CommentNode, ForNode, IfNode, TextNode, VariableNode};
     use crate::syntax::Span;
+    use crate::syntax::ast::{CommentNode, ForNode, IfNode, TextNode, VariableNode};
 
     fn shift(span: &Span, delta: usize) -> Span {
         Span::new(
@@ -836,8 +835,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use crate::syntax::ast::PathSegment;
     use crate::syntax::Span;
+    use crate::syntax::ast::PathSegment;
     use crate::xml::text_plane::TextPlane;
     use serde_json::json;
 
@@ -968,8 +967,8 @@ mod tests {
 
     #[test]
     fn expected_iterable_error_contains_part_name() {
-        use crate::syntax::ast::ForNode;
         use crate::syntax::Span;
+        use crate::syntax::ast::ForNode;
         let for_node = Node::For(ForNode {
             item_name: "item".to_string(),
             iterable: Expression::Path(Path::field("notanarray")),
