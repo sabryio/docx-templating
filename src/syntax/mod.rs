@@ -96,3 +96,11 @@ pub enum SyntaxError {
 pub fn parse_template(input: &str) -> Result<Vec<Node>> {
     parser::parse(input)
 }
+
+/// Parses a standalone expression such as `user.name` or `not items.0`.
+///
+/// Used by the binding layer for the condition of an `if` tag and the iterable
+/// of a `for` tag.
+pub(crate) fn parse_expression(input: &str) -> Result<Expression> {
+    parser::parse_expression(input)
+}

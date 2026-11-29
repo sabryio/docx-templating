@@ -31,6 +31,34 @@ pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
     }
 }
 
+/// Parse a standalone expression, rejecting trailing input.
+///
+/// Used by the binding layer to read the condition of an `if` tag and the
+/// iterable of a `for` tag without wrapping them in a variable placeholder.
+pub(crate) fn parse_expression(input: &str) -> crate::Result<Expression> {
+    let mut located_input = LocatingSlice::new(input);
+
+    let expression = expression_parser
+        .parse_next(&mut located_input)
+        .map_err(|e| SyntaxError::ParseError {
+            span: Span::new("<input>", 0, input.len()),
+            message: format!("{}", e),
+        })?;
+
+    if located_input.current_token_start() != input.len() {
+        return Err(SyntaxError::ParseError {
+            span: Span::new("<input>", 0, input.len()),
+            message: format!(
+                "unexpected trailing input in expression at byte {}",
+                located_input.current_token_start()
+            ),
+        }
+        .into());
+    }
+
+    Ok(expression)
+}
+
 /// Top-level parser that parses a sequence of nodes until end of input.
 fn template_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Vec<Node>> {
     repeat(0.., node_parser).parse_next(input)

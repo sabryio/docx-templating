@@ -357,6 +357,24 @@ impl Element {
         out
     }
 
+    /// Every decoded character data node under this element, regardless of the
+    /// element it sits in. Used to scan opaque subtrees for template syntax.
+    pub(crate) fn all_text(&self) -> String {
+        let mut out = String::new();
+        self.collect_all_text(&mut out);
+        out
+    }
+
+    fn collect_all_text(&self, out: &mut String) {
+        for child in &self.children {
+            match child {
+                Node::Text(text) => out.push_str(text.value()),
+                Node::Element(element) => element.collect_all_text(out),
+                Node::Raw(_) => {}
+            }
+        }
+    }
+
     fn collect_text(&self, out: &mut String) {
         if self.role == Role::Text {
             for child in &self.children {
