@@ -400,6 +400,24 @@ impl Element {
             .position(|candidate| std::ptr::eq(candidate, self))
     }
 
+    /// The element at a child index path below this element.
+    pub(crate) fn at(&self, path: &[usize]) -> Option<&Element> {
+        let mut current = self;
+        for index in path {
+            current = current.children().get(*index)?.as_element()?;
+        }
+        Some(current)
+    }
+
+    /// The element at a child index path below this element, mutably.
+    pub(crate) fn at_mut(&mut self, path: &[usize]) -> Option<&mut Element> {
+        let mut current = self;
+        for index in path {
+            current = current.children_mut().get_mut(*index)?.as_element_mut()?;
+        }
+        Some(current)
+    }
+
     /// The index of this element among its parent's rows, given the parent.
     pub(crate) fn row_index_in(&self, parent: &Element) -> Option<usize> {
         parent
