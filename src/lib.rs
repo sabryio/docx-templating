@@ -64,6 +64,11 @@ mod options;
 mod rendered;
 mod template;
 
+// New architecture layers (migrated in the document model pipeline work)
+mod adapters;
+mod api;
+mod domain;
+
 pub mod docx;
 pub mod engine;
 pub mod package;
