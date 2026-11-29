@@ -262,6 +262,11 @@ fn evaluate_for_node(
         .first()
         .map(|n| n.span().start)
         .unwrap_or(for_node.span.end);
+    let body_end = for_node
+        .body
+        .last()
+        .map(|n| n.span().end)
+        .unwrap_or(for_node.span.start);
 
     // Table-row context takes priority over paragraph context.  Detect this
     // before shifting AST spans because the same-row case needs a different
@@ -269,13 +274,46 @@ fn evaluate_for_node(
     // in document coordinates), so all AST spans must be shifted by
     // for_node.span.start rather than body_start.
     let (tag_row_indices, body_row_indices) = resolve_loop_row_indices(for_node, text_plane);
-    let is_row_loop = !tag_row_indices.is_empty() || !body_row_indices.is_empty();
+    // A row loop is only well-defined when the tags themselves sit in their own
+    // rows.  Body rows alone are not enough: when the tags are ordinary
+    // paragraphs that happen to wrap a table, the body "rows" are the table's
+    // rows and cloning them would be meaningless.
+    let is_row_loop = !tag_row_indices.is_empty();
+
+    // A row loop whose body is not made of rows would drop the body entirely.
+    if is_row_loop && body_row_indices.is_empty() && body_start < body_end {
+        return Err(RenderError::UnsupportedBlockPlacement {
+            message: "for-block tags are inside table rows but its body is not; \
+                      {% for %} and {% endfor %} must enclose whole table rows"
+                .to_string(),
+            part: Some(plan.part_name.clone()),
+        }
+        .into());
+    }
 
     // For the same-row case the body fragment IS the full row, so the correct
     // shift delta is the row's text start (== for_node.span.start).  For
     // multi-row and paragraph cases the delta is body_start as before.
     let is_same_row =
         is_row_loop && tag_row_indices.len() == 1 && body_row_indices == tag_row_indices;
+
+    // Every tag must live in a container that can be deleted whole. The
+    // same-row case is exempt: there the row is cloned once per iteration and
+    // the tag text is erased inline (`inline_tag_removals`). In every other
+    // case a tag that shares its paragraph/row with other text cannot be
+    // removed without either deleting that text or leaving the tag behind, so
+    // the template is rejected instead of silently emitting `{% for %}`.
+    if !is_same_row {
+        ensure_tags_removable(
+            for_node,
+            text_plane,
+            body_start,
+            body_end,
+            is_row_loop,
+            plan,
+        )?;
+    }
+
     let shift_delta = if is_same_row {
         for_node.span.start
     } else {
@@ -293,10 +331,17 @@ fn evaluate_for_node(
 
     // Eagerly validate nested nodes against the first item's scope so type
     // errors surface at evaluate-time rather than render-time.
+    //
+    // The nodes passed to `evaluate_node` keep their original, document-relative
+    // spans: the `text_plane` below is the document plane, and the shifted
+    // `body_ast_relative` spans are fragment-relative, so using them here would
+    // resolve spans against the wrong text (and, for nested blocks, compute
+    // nonsense ranges). Only the shape of the evaluation matters — the plan it
+    // builds is thrown away.
     if let Some(first_item) = array.first() {
         let child_scope = EvalScope::for_item(scope.context, &for_node.item_name, first_item);
         let mut _validation_plan = RenderPlan::new(plan.part_name.clone());
-        for node in &body_ast_relative {
+        for node in &for_node.body {
             evaluate_node(
                 node,
                 &child_scope,
@@ -360,6 +405,21 @@ fn evaluate_for_node(
     // Paragraph-level loop: identify tag paragraphs ({% for %} and
     // {% endfor %} lines) and body paragraphs (the template content between
     // them).
+    //
+    // Guard: if the body covers complete `<w:tr>` elements the body paragraphs
+    // live inside table cells.  Cloning them would pull them out of the table
+    // and silently destroy its structure, so reject the template instead.
+    if !text_plane.rows_in_range(body_start, body_end).is_empty() {
+        return Err(RenderError::UnsupportedBlockPlacement {
+            message: "for-block body contains complete table rows, but the \
+                      {% for %} and {% endfor %} tags are not in rows of their own; \
+                      place each tag in a separate table row to loop over rows"
+                .to_string(),
+            part: Some(plan.part_name.clone()),
+        }
+        .into());
+    }
+
     let (tag_para_indices, body_para_indices) = resolve_loop_para_indices(for_node, text_plane);
     plan.add_loop_expansion(tag_para_indices, body_para_indices, iterations);
     Ok(())
@@ -459,10 +519,19 @@ fn resolve_loop_row_indices(
     // tag container and the body template.  We check this first because
     // rows_in_range on the tag-only sub-spans would return nothing (the row
     // text extends beyond those spans).
+    //
+    // The row must also *contain* the whole block: a row can be fully covered
+    // by the block span (e.g. a table wrapped by body-level tag paragraphs)
+    // without containing the tags, which is not a same-row loop.
     let whole_block_rows = text_plane.rows_in_range(for_node.span.start, for_node.span.end);
     if whole_block_rows.len() == 1 {
         let row = whole_block_rows[0];
-        return (vec![row], vec![row]);
+        let contains_block = text_plane.boundaries_row.get(row).is_some_and(|boundary| {
+            boundary.text_start <= for_node.span.start && for_node.span.end <= boundary.text_end
+        });
+        if contains_block {
+            return (vec![row], vec![row]);
+        }
     }
 
     // ── Multi-row range detection ─────────────────────────────────────────────
@@ -478,8 +547,8 @@ fn resolve_loop_row_indices(
         Vec::new()
     };
 
-    // If no rows are identified at all, this is not a row-level loop.
-    if open_tag_rows.is_empty() && close_tag_rows.is_empty() && body_row_indices.is_empty() {
+    // If no tag rows are identified this is not a row-level loop.
+    if open_tag_rows.is_empty() && close_tag_rows.is_empty() {
         return (Vec::new(), Vec::new());
     }
 
@@ -492,6 +561,88 @@ fn resolve_loop_row_indices(
     tag_row_indices.dedup();
 
     (tag_row_indices, body_row_indices)
+}
+
+/// Reject a for-block whose tags cannot be removed without touching other text.
+///
+/// The renderer deletes tag containers (paragraphs, or table rows) whole. A tag
+/// that shares its container with other text cannot be handled that way: the
+/// container either has to be removed (deleting unrelated text) or kept
+/// (leaving `{% for %}` in the output). Loop tags have no inline-erasure path,
+/// so the template is rejected with an actionable message rather than rendered
+/// with template syntax still in it.
+///
+/// A container is *removable* when it lies entirely in the tag-only region of
+/// the block — inside the block but outside the body. The check passes when
+/// every character of both tag spans is covered by removable containers.
+fn ensure_tags_removable(
+    for_node: &crate::syntax::ast::ForNode,
+    text_plane: &TextPlane,
+    body_start: usize,
+    body_end: usize,
+    use_rows: bool,
+    plan: &RenderPlan,
+) -> crate::Result<()> {
+    let block_start = for_node.span.start;
+    let block_end = for_node.span.end;
+
+    let units: Vec<(usize, usize)> = if use_rows {
+        text_plane
+            .boundaries_row
+            .iter()
+            .map(|b| (b.text_start, b.text_end))
+            .collect()
+    } else {
+        text_plane
+            .boundaries
+            .iter()
+            .map(|b| (b.text_start, b.text_end))
+            .collect()
+    };
+
+    let removable: Vec<(usize, usize)> = units
+        .into_iter()
+        .filter(|&(start, end)| {
+            // Inside the opening-tag region, or inside the closing-tag region.
+            (start >= block_start && end <= body_start) || (start >= body_end && end <= block_end)
+        })
+        .collect();
+
+    let covered = |tag_start: usize, tag_end: usize| -> bool {
+        if tag_start >= tag_end {
+            return true;
+        }
+        let mut cursor = tag_start;
+        for &(start, end) in &removable {
+            let start = start.max(tag_start);
+            let end = end.min(tag_end);
+            if end <= cursor {
+                continue;
+            }
+            if start > cursor {
+                return false;
+            }
+            cursor = end;
+            if cursor >= tag_end {
+                return true;
+            }
+        }
+        cursor >= tag_end
+    };
+
+    if covered(block_start, body_start) && covered(body_end, block_end) {
+        return Ok(());
+    }
+
+    Err(RenderError::UnsupportedBlockPlacement {
+        message: "a {% for %} or {% endfor %} tag shares its paragraph (or table row) \
+                  with other text, so it cannot be removed without deleting that text; \
+                  put each tag in a paragraph of its own, or in its own table row when \
+                  looping over rows"
+            .to_string(),
+        part: Some(plan.part_name.clone()),
+    }
+    .into())
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +855,22 @@ mod tests {
     /// Empty text plane — all removals fall through to `BlockRemoval`.
     fn empty_plane() -> TextPlane {
         TextPlane::new()
+    }
+
+    /// Build a text plane from one paragraph of text per entry.
+    ///
+    /// Lets evaluator tests use realistic paragraph boundaries so placement
+    /// rules (which need to know where each paragraph starts and ends) can be
+    /// exercised without hand-assembling a `TextPlane`.
+    fn plane_from_paragraphs(paragraphs: &[&str]) -> TextPlane {
+        let body: String = paragraphs
+            .iter()
+            .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+            .collect();
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+        );
+        crate::xml::text_plane::extract_text_plane(xml.as_bytes()).unwrap()
     }
 
     // ── Variable tests ───────────────────────────────────────────────────────
@@ -1034,20 +1201,22 @@ mod tests {
 
     #[test]
     fn for_produces_loop_expansion_per_element() {
-        let body_var = make_var_node("item.name", 15, 28);
+        // Tags on their own paragraphs: 0..23 | 23..36 | 36..48.
+        let plane =
+            plane_from_paragraphs(&["{% for item in items %}", "{{item.name}}", "{% endfor %}"]);
+        let body_var = make_var_node("item.name", 23, 36);
         let ast = vec![Node::For(crate::syntax::ast::ForNode {
             item_name: "item".to_string(),
             iterable: Expression::Path(Path::field("items")),
             body: vec![body_var],
-            span: Span::new("test", 0, 40),
+            span: Span::new("test", 0, 48),
         })];
         let ctx = Context::from_json(json!({
             "items": [{"name": "Keyboard"}, {"name": "Mouse"}]
         }));
         let opts = TemplateOptions::default();
 
-        let plan =
-            evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &empty_plane()).unwrap();
+        let plan = evaluate_to_plan(&ast, &ctx, &opts, "word/document.xml", &plane).unwrap();
 
         let expansions = plan.loop_expansions();
         assert_eq!(expansions.len(), 1);

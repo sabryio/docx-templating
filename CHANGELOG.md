@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Table layout preservation and render-order bugs
+
+- ✅ **Empty table cells are repaired after rendering** — new `src/render/repair.rs` (`repair_document_structure`) runs at the end of `render_part` and inserts an empty `<w:p/>` into any `<w:tc>` left with no block-level child. A conditional that removes a cell's only paragraph used to emit `<w:tc></w:tc>`, which Word "repairs" on open by rewriting the table — the reported symptom was lost column widths and borders. Self-closing `<w:tc/>` is expanded the same way, and an empty `<w:body>` receives a paragraph. The pass returns the input bytes untouched when nothing needs repairing, so documents without template syntax are never re-serialized
+- ✅ **Operations after a loop now target the right place** — `render_part` was reordered to run element removals → block removals → text replacements → loop expansions (previously loop expansions ran first, leaving every subsequent offset/index stale):
+  - a `{{variable}}` placed after a paragraph loop, row loop or second loop was silently left unsubstituted
+  - a paragraph-level `{% if %}` after a loop removed the wrong paragraphs (hiding its own tag text and deleting the following paragraph)
+  - block removals computed on the original plane were applied to a plane extracted after paragraph/row removals
+- ✅ **Loop expansion index tracking measures real deltas** — `apply_loop_expansions` / `apply_table_row_loop_expansions` now count the paragraphs/rows actually inserted instead of assuming `iterations × body_len`. The same-row case overlaps tag and body indices, so the old arithmetic double-counted and shifted every later expansion
+- ✅ **Loop body validation uses document coordinates** — the eager per-iteration validation in `evaluate_for_node` evaluated fragment-relative AST spans against the document `TextPlane`, which mis-resolved nested blocks (and produced bogus placement errors)
+- ✅ **Unsupported loop placements fail loudly** — a `{% for %}` / `{% endfor %}` tag that shares its paragraph (or table row) with other text used to render with the template syntax left in the output, or with the body duplicated next to a leftover tag. `ensure_tags_removable` now rejects such templates with an actionable `UnsupportedBlockPlacement` error instead. A loop whose body is not made of rows, and a loop that wraps a whole table from outside it, are rejected too
+- ✅ **`tests/table_layout.rs`** — new regression suite: table properties/grid/cell widths/`tblHeader` survive rendering, emptied cells stay valid, row loops keep layout on every generated row, empty loops leave a valid table, and operations following a loop target the right text
+- **Tests:** 442 passing, 0 failed (286 lib + 156 integration/fixture/property)
+
 ## [0.8.0] - Phase 10 Complete - 2026-08-14
 
 ### Phase 10 Hardening — Raw-Copy Optimization (Complete)

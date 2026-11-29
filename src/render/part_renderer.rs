@@ -3,131 +3,101 @@
 //! Coordinates loop expansion, inline text replacements, and block-level
 //! operations.
 
-use crate::engine::RenderPlan;
+use crate::engine::{LoopExpansion, RenderPlan, TableRowLoopExpansion, TextReplacement};
 use crate::options::TemplateOptions;
 use crate::xml::text_plane::TextPlane;
 use crate::Result;
+use std::borrow::Cow;
 
 use super::{
     block::{remove_paragraph_blocks, remove_paragraphs, remove_rows},
     inline::apply_text_replacements,
     loop_renderer::{apply_loop_expansions, apply_table_row_loop_expansions},
+    repair::repair_document_structure,
 };
 
 /// Render a document part by applying the render plan.
 ///
 /// # Order of Operations
 ///
-/// 0. **Loop expansions** — paragraph loops then table-row loops.  Both change
-///    element counts so a fresh `TextPlane` is extracted after this step.
-/// 1. **Paragraph/row removals** — delete entire `<w:p>` or `<w:tr>` elements
-///    (multi-paragraph/row conditional blocks).
-/// 2. **Block removals** — erase inline template tag text within paragraphs
-///    (single-paragraph conditionals, or mixed tag+content paragraphs).
-/// 3. **Offset adjustment** — recalculate variable replacement offsets to
-///    account for any text removed in step 2.
-/// 4. **Text replacements** — substitute `{{variable}}` placeholders with
-///    their resolved values.
+/// Every operation in a [`RenderPlan`] is expressed in the coordinates of the
+/// *original* part: character offsets into the original [`TextPlane`], and
+/// element indices as counted in the original document. The order below keeps
+/// those coordinates valid for as long as possible:
+///
+/// 1. **Element-level removals** — delete entire `<w:p>` / `<w:tr>` elements.
+///    Paragraphs are removed before rows: deleting a `<w:p>` never changes the
+///    document-order index of a `<w:tr>`, so both index sets stay valid.
+/// 2. **Block removals** — erase inline template tag text within paragraphs.
+///    Ranges are shifted to account for step 1.
+/// 3. **Text replacements** — substitute `{{variable}}` placeholders, with
+///    offsets adjusted for everything removed in steps 1–2.
+/// 4. **Loop expansions** — duplicate body paragraphs/rows. This is the only
+///    step that changes element counts, so it runs last; expansion indices are
+///    shifted for the elements removed in step 1.
+/// 5. **Structural repair** — restore DOCX invariants that template output can
+///    break (empty table cells, row-less tables) so Word does not rewrite the
+///    document on open.
 pub(crate) fn render_part(
     xml: &[u8],
     plan: &RenderPlan,
     text_plane: &TextPlane,
     options: &TemplateOptions,
 ) -> Result<Vec<u8>> {
-    let loop_expansions = plan.loop_expansions();
-    let row_loop_expansions = plan.table_row_loop_expansions();
-
-    // ── Step 0: loop expansion ────────────────────────────────────────────────
-    // Paragraph loops run first, then row loops. Both change element counts so
-    // we re-extract TextPlane once after both complete.
-    let (result, working_plane): (Vec<u8>, std::borrow::Cow<TextPlane>) =
-        if !loop_expansions.is_empty() || !row_loop_expansions.is_empty() {
-            let mut xml_after = xml.to_vec();
-            if !loop_expansions.is_empty() {
-                xml_after =
-                    apply_loop_expansions(&xml_after, &loop_expansions, options, &plan.part_name)?;
-            }
-            if !row_loop_expansions.is_empty() {
-                xml_after = apply_table_row_loop_expansions(
-                    &xml_after,
-                    &row_loop_expansions,
-                    options,
-                    &plan.part_name,
-                )?;
-            }
-            let fresh_plane = crate::xml::text_plane::extract_text_plane(&xml_after)?;
-            (xml_after, std::borrow::Cow::Owned(fresh_plane))
-        } else {
-            (xml.to_vec(), std::borrow::Cow::Borrowed(text_plane))
-        };
-
     let text_replacements = plan.text_replacements();
     let block_removals = plan.block_removals();
     let para_removals = plan.paragraph_removals();
     let row_removals = plan.row_removals();
+    let loop_expansions = plan.loop_expansions();
+    let row_loop_expansions = plan.table_row_loop_expansions();
 
     // ── Step 1: element-level removal ────────────────────────────────────────
-    // Row removals run before paragraph removals: rows contain paragraphs, so
-    // removing a row first avoids stale paragraph indices inside removed rows.
-    let (mut result, working_plane): (Vec<u8>, std::borrow::Cow<TextPlane>) =
-        if !row_removals.is_empty() || !para_removals.is_empty() {
-            let mut xml_after = result;
-            if !row_removals.is_empty() {
-                xml_after = remove_rows(&xml_after, &row_removals)?;
-            }
-            if !para_removals.is_empty() {
-                xml_after = remove_paragraphs(&xml_after, &para_removals)?;
-            }
-            let fresh_plane = crate::xml::text_plane::extract_text_plane(&xml_after)?;
-            (xml_after, std::borrow::Cow::Owned(fresh_plane))
+    let (mut result, plane_after_removals): (Vec<u8>, Cow<TextPlane>) =
+        if para_removals.is_empty() && row_removals.is_empty() {
+            (xml.to_vec(), Cow::Borrowed(text_plane))
         } else {
-            (result, working_plane)
+            let mut working = xml.to_vec();
+            if !para_removals.is_empty() {
+                working = remove_paragraphs(&working, &para_removals)?;
+            }
+            if !row_removals.is_empty() {
+                working = remove_rows(&working, &row_removals)?;
+            }
+            let plane = crate::xml::text_plane::extract_text_plane(&working)?;
+            (working, Cow::Owned(plane))
         };
+
+    // Text ranges (original coordinates) deleted by the element removals.
+    let element_removals = merge_ranges(
+        para_removals
+            .iter()
+            .filter_map(|&i| text_plane.boundaries.get(i))
+            .map(|b| (b.text_start, b.text_end))
+            .chain(
+                row_removals
+                    .iter()
+                    .filter_map(|&i| text_plane.boundaries_row.get(i))
+                    .map(|r| (r.text_start, r.text_end)),
+            )
+            .collect(),
+    );
 
     // ── Step 2: inline block removal ─────────────────────────────────────────
     if !block_removals.is_empty() {
-        result = remove_paragraph_blocks(&result, &block_removals, &working_plane)?;
+        let shifted = shift_ranges(&block_removals, &element_removals);
+        result = remove_paragraph_blocks(&result, &shifted, &plane_after_removals)?;
     }
 
-    // ── Steps 3–4: variable substitution ─────────────────────────────────────
+    // ── Step 3: variable substitution ────────────────────────────────────────
     if !text_replacements.is_empty() {
-        let para_text_removed: Vec<(usize, usize)> = if !para_removals.is_empty() {
-            text_plane
-                .boundaries
-                .iter()
-                .filter(|b| para_removals.contains(&b.index))
-                .map(|b| (b.text_start, b.text_end))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut removals = element_removals.clone();
+        removals.extend_from_slice(&block_removals);
+        let removals = merge_ranges(removals);
 
-        // Also account for any text covered by removed rows.
-        let row_text_removed: Vec<(usize, usize)> = if !row_removals.is_empty() {
-            text_plane
-                .boundaries_row
-                .iter()
-                .filter(|r| row_removals.contains(&r.index))
-                .map(|r| (r.text_start, r.text_end))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let mut all_removals: Vec<(usize, usize)> = para_text_removed;
-        all_removals.extend_from_slice(&row_text_removed);
-        all_removals.extend_from_slice(&block_removals);
-        all_removals.sort_unstable_by_key(|r| r.0);
-
-        let adjusted_replacements = if !all_removals.is_empty() {
-            adjust_replacement_offsets(&text_replacements, &all_removals)
-        } else {
-            text_replacements.iter().map(|r| (*r).clone()).collect()
-        };
+        let adjusted_replacements = adjust_replacement_offsets(&text_replacements, &removals);
 
         let updated_plane = crate::xml::text_plane::extract_text_plane(&result)?;
-        let adjusted_refs: Vec<&crate::engine::TextReplacement> =
-            adjusted_replacements.iter().collect();
+        let adjusted_refs: Vec<&TextReplacement> = adjusted_replacements.iter().collect();
         result = apply_text_replacements(
             &result,
             &adjusted_refs,
@@ -138,33 +108,122 @@ pub(crate) fn render_part(
         )?;
     }
 
+    // ── Step 4: loop expansion ───────────────────────────────────────────────
+    if !loop_expansions.is_empty() {
+        let shifted: Vec<LoopExpansion> = loop_expansions
+            .iter()
+            .map(|expansion| shift_loop_expansion(expansion, &para_removals))
+            .collect();
+        let refs: Vec<&LoopExpansion> = shifted.iter().collect();
+        result = apply_loop_expansions(&result, &refs, options, &plan.part_name)?;
+    }
+    if !row_loop_expansions.is_empty() {
+        let shifted: Vec<TableRowLoopExpansion> = row_loop_expansions
+            .iter()
+            .map(|expansion| shift_row_loop_expansion(expansion, &row_removals))
+            .collect();
+        let refs: Vec<&TableRowLoopExpansion> = shifted.iter().collect();
+        result = apply_table_row_loop_expansions(&result, &refs, options, &plan.part_name)?;
+    }
+
+    // ── Step 5: structural repair ────────────────────────────────────────────
+    if !plan.operations.is_empty() {
+        result = repair_document_structure(&result)?;
+    }
+
     Ok(result)
 }
 
-/// Adjust text replacement offsets to account for block removals.
+/// Shift paragraph/row indices past the elements removed before them.
 ///
-/// When block removals are applied before text replacements, the character offsets
-/// change. This function recalculates the correct offsets.
-fn adjust_replacement_offsets(
-    replacements: &[&crate::engine::TextReplacement],
-    removals: &[(usize, usize)],
-) -> Vec<crate::engine::TextReplacement> {
-    use crate::engine::TextReplacement;
+/// `indices` and `removed` are both in original document order; a removed index
+/// smaller than the queried index subtracts one from it.
+fn shift_indices(indices: &[usize], removed: &[usize]) -> Vec<usize> {
+    indices
+        .iter()
+        .map(|&index| index.saturating_sub(removed.partition_point(|&r| r < index)))
+        .collect()
+}
 
+/// Remap a loop expansion's paragraph indices after paragraph removals.
+fn shift_loop_expansion(expansion: &LoopExpansion, removed_paragraphs: &[usize]) -> LoopExpansion {
+    LoopExpansion {
+        tag_para_indices: shift_indices(&expansion.tag_para_indices, removed_paragraphs),
+        body_para_indices: shift_indices(&expansion.body_para_indices, removed_paragraphs),
+        iterations: expansion.iterations.clone(),
+    }
+}
+
+/// Remap a row-loop expansion's row indices after row removals.
+fn shift_row_loop_expansion(
+    expansion: &TableRowLoopExpansion,
+    removed_rows: &[usize],
+) -> TableRowLoopExpansion {
+    TableRowLoopExpansion {
+        tag_row_indices: shift_indices(&expansion.tag_row_indices, removed_rows),
+        body_row_indices: shift_indices(&expansion.body_row_indices, removed_rows),
+        iterations: expansion.iterations.clone(),
+        inline_tag_removals: expansion.inline_tag_removals.clone(),
+    }
+}
+
+/// Shift text ranges by the text removed before them.
+///
+/// Used to move block-removal ranges from original coordinates into the
+/// coordinates of the document that remains after element removals.
+fn shift_ranges(ranges: &[(usize, usize)], removals: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    ranges
+        .iter()
+        .map(|&(start, end)| {
+            let shift = removed_before(start, removals);
+            (start.saturating_sub(shift), end.saturating_sub(shift))
+        })
+        .collect()
+}
+
+/// Total number of characters removed before `offset`.
+fn removed_before(offset: usize, removals: &[(usize, usize)]) -> usize {
+    removals
+        .iter()
+        .map(|&(start, end)| {
+            if end <= offset {
+                end - start
+            } else {
+                offset.saturating_sub(start)
+            }
+        })
+        .sum()
+}
+
+/// Sort ranges and merge any that overlap or touch.
+fn merge_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    ranges.retain(|(start, end)| end > start);
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// Adjust text replacement offsets to account for removed text.
+///
+/// `removals` must be sorted, merged, and expressed in the same coordinates as
+/// the replacements.
+fn adjust_replacement_offsets(
+    replacements: &[&TextReplacement],
+    removals: &[(usize, usize)],
+) -> Vec<TextReplacement> {
     replacements
         .iter()
         .map(|repl| {
-            // Calculate how much text was removed before this replacement's start position
-            let offset_shift: usize = removals
-                .iter()
-                .filter(|(_, end)| *end <= repl.start)
-                .map(|(start, end)| end - start)
-                .sum();
-
-            // Create new replacement with adjusted offsets
+            let shift = removed_before(repl.start, removals);
             TextReplacement::new(
-                repl.start - offset_shift,
-                repl.end - offset_shift,
+                repl.start.saturating_sub(shift),
+                repl.end.saturating_sub(shift),
                 repl.replacement.clone(),
             )
         })

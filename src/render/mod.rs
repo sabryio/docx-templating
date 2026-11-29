@@ -8,5 +8,6 @@ mod block;
 mod inline;
 mod loop_renderer;
 mod part_renderer;
+mod repair;
 
 pub(crate) use part_renderer::render_part;

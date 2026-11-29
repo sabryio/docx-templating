@@ -49,12 +49,10 @@ pub(crate) fn apply_loop_expansions(
         result = apply_one_expansion(&result, expansion, options, part_name, index_offset)?;
         let after = count_paragraphs(&result);
 
-        let removed = expansion.tag_para_indices.len() + expansion.body_para_indices.len();
-        // Net change: use actual paragraph delta rather than assuming a fixed
-        // multiplier, since SplitParagraph can add more paragraphs per iteration.
-        let net = after as isize - before as isize;
-        let _ = removed; // kept in scope for documentation clarity
-        index_offset += net;
+        // Measure the real change instead of assuming `iterations × body_len`:
+        // a `SplitParagraph` replacement can add more paragraphs per iteration
+        // than the template had, and the same-paragraph case overlaps indices.
+        index_offset += after as isize - before as isize;
     }
 
     Ok(result)
@@ -240,9 +238,19 @@ fn apply_one_expansion(
 /// which may exceed `body_para_indices.len()` when `SplitParagraph` policy
 /// produces additional paragraphs from a multi-line replacement value.
 fn count_paragraphs(xml: &[u8]) -> usize {
-    // A simple byte search is sufficient — we only need a count, not the
-    // structural positions, and w:p start tags are unambiguous in DOCX XML.
-    let marker = b"<w:p";
+    count_open_tags(xml, b"<w:p")
+}
+
+/// Count the number of `<w:tr` opening tags in a rendered XML fragment.
+///
+/// Mirrors [`count_paragraphs`] for table rows; used to keep the row
+/// `index_offset` accurate across successive expansions.
+fn count_rows(xml: &[u8]) -> usize {
+    count_open_tags(xml, b"<w:tr")
+}
+
+/// Count occurrences of an element start-tag marker (`<w:p`, `<w:tr`, ...).
+fn count_open_tags(xml: &[u8], marker: &[u8]) -> usize {
     let mut count = 0;
     let mut i = 0;
     while i + marker.len() <= xml.len() {
@@ -286,8 +294,6 @@ fn adjust_replacement_offsets(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Tests
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -498,11 +504,14 @@ pub(crate) fn apply_table_row_loop_expansions(
     let mut index_offset: isize = 0;
 
     for expansion in expansions {
+        let before = count_rows(&result);
         result = apply_one_row_expansion(&result, expansion, options, part_name, index_offset)?;
+        let after = count_rows(&result);
 
-        let removed = expansion.tag_row_indices.len() + expansion.body_row_indices.len();
-        let added = expansion.iterations.len() * expansion.body_row_indices.len();
-        index_offset += added as isize - removed as isize;
+        // Measure the real change instead of assuming `iterations × body_rows`:
+        // the same-row case has overlapping tag/body indices, and a rendered
+        // copy may contain a different number of rows than the template.
+        index_offset += after as isize - before as isize;
     }
 
     Ok(result)
@@ -667,7 +676,7 @@ fn apply_one_row_expansion(
     };
 
     // ── Step 4: remove tag + body template rows ───────────────────────────────
-    let added = expansion.iterations.len() * unique_body_indices.len();
+    let added = count_rows(&rendered_copies);
     let mut remove_indices: Vec<usize> = tag_indices
         .iter()
         .chain(unique_body_indices.iter())

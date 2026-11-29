@@ -576,6 +576,74 @@ fn loop_single_element() {
     assert!(!doc_xml.contains("{{"));
 }
 
+// ── Loop placement: tags must own their paragraph/row ────────────────────────
+//
+// The renderer deletes tag containers whole, so a tag that shares its
+// paragraph with other text cannot be handled. Such templates used to render
+// with `{% for %}` / `{% endfor %}` left in the output (and, when only one tag
+// was shared, with the body duplicated next to a leftover tag). They must fail
+// with an actionable error instead.
+
+/// One paragraph holding the whole loop: `Tags: {% for %}[{{.}}]{% endfor %}.`
+fn inline_loop_doc() -> Vec<u8> {
+    br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Tags: {% for t in tags %}[{{.}}]{% endfor %}.</w:t></w:r></w:p></w:body></w:document>"#.to_vec()
+}
+
+/// Opening tag shares its paragraph with the text `Items: `.
+fn mixed_open_tag_doc() -> Vec<u8> {
+    br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Items: {% for t in tags %}</w:t></w:r></w:p><w:p><w:r><w:t>{{.}}</w:t></w:r></w:p><w:p><w:r><w:t>{% endfor %}</w:t></w:r></w:p></w:body></w:document>"#.to_vec()
+}
+
+#[test]
+fn inline_loop_reports_unsupported_placement() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&inline_loop_doc()));
+    let error = template
+        .render(json!({"tags": ["a", "b"]}))
+        .expect_err("an inline loop cannot be rendered block-wise");
+
+    let message = error.to_string();
+    assert!(
+        message.contains("paragraph"),
+        "the error should say the tag needs its own paragraph, got: {message}"
+    );
+    assert!(
+        message.contains("{% for %}"),
+        "the error should name the offending tag, got: {message}"
+    );
+}
+
+#[test]
+fn inline_loop_with_empty_array_still_renders() {
+    use serde_json::json;
+
+    // With no items there is nothing to duplicate: the tag text is erased
+    // in place, which is well defined even when the tags share a paragraph.
+    let template = common::template_from_source(make_source(&inline_loop_doc()));
+    let rendered = template.render(json!({"tags": []})).unwrap();
+    let doc_xml = common::extract_document_xml(&rendered);
+
+    assert!(!doc_xml.contains("{%"), "no loop tags should remain");
+    assert_eq!(
+        doc_xml.matches("Tags: .").count(),
+        1,
+        "surrounding text must survive intact: {doc_xml}"
+    );
+}
+
+#[test]
+fn loop_tag_sharing_a_paragraph_with_text_reports_unsupported_placement() {
+    use serde_json::json;
+
+    let template = common::template_from_source(make_source(&mixed_open_tag_doc()));
+    let error = template
+        .render(json!({"tags": ["a", "b"]}))
+        .expect_err("a tag sharing its paragraph must be rejected");
+
+    assert!(error.to_string().contains("paragraph"), "got: {error}");
+}
+
 #[test]
 fn loop_three_elements_all_rendered() {
     use serde_json::json;
