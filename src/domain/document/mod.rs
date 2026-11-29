@@ -58,10 +58,7 @@ pub enum Role {
 impl Role {
     /// Whether this role is a block in a block container.
     pub(crate) fn is_block(self) -> bool {
-        matches!(
-            self,
-            Role::Paragraph | Role::Table | Role::BlockContainer | Role::Opaque
-        )
+        matches!(self, Role::Paragraph | Role::Table | Role::BlockContainer)
     }
 
     /// Whether this role holds element properties rather than content.
@@ -276,6 +273,12 @@ impl Element {
         self.children.push(child);
     }
 
+    /// Set the original end tag bytes captured by the parser.
+    pub(crate) fn set_raw_end(&mut self, raw_end: Vec<u8>) {
+        self.raw_end = raw_end;
+        self.self_closing = false;
+    }
+
     /// Iterate over element children that act as blocks.
     pub(crate) fn blocks(&self) -> impl Iterator<Item = &Element> {
         self.children
@@ -344,16 +347,28 @@ impl Element {
     }
 
     /// The concatenated decoded text of every `w:t` descendant.
+    ///
+    /// When this element is itself a `w:t`, returns its own character data.
     pub(crate) fn text(&self) -> String {
         let mut out = String::new();
-        for element in self.text_elements() {
-            for child in element.children() {
+        self.collect_text(&mut out);
+        out
+    }
+
+    fn collect_text(&self, out: &mut String) {
+        if self.role == Role::Text {
+            for child in &self.children {
                 if let Node::Text(text) = child {
                     out.push_str(text.value());
                 }
             }
+            return;
         }
-        out
+        for child in &self.children {
+            if let Node::Element(element) = child {
+                element.collect_text(out);
+            }
+        }
     }
 
     /// The index of this element among its parent's blocks, given the parent.
