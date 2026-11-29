@@ -11,6 +11,8 @@
 // removed in T011 once the pipeline is complete.
 #![allow(dead_code)]
 
+pub(crate) mod projection;
+
 /// The structural role of an element.
 ///
 /// Roles are assigned by the parser from the qualified element name. Anything
