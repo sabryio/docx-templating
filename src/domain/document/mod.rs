@@ -250,6 +250,13 @@ impl Element {
         &self.raw_start
     }
 
+    /// Replace the original start tag bytes.
+    ///
+    /// Used when a clone needs a rewritten attribute, such as a bookmark id.
+    pub(crate) fn set_raw_start(&mut self, raw_start: Vec<u8>) {
+        self.raw_start = raw_start;
+    }
+
     /// The original end tag bytes, empty for a self closing element.
     pub(crate) fn raw_end(&self) -> &[u8] {
         &self.raw_end
@@ -504,7 +511,7 @@ impl Document {
     }
 }
 
-fn normalize_element(element: &mut Element, prefix: &str) {
+pub(crate) fn normalize_element(element: &mut Element, prefix: &str) {
     for child in element.children_mut() {
         if let Node::Element(child) = child {
             normalize_element(child, prefix);
