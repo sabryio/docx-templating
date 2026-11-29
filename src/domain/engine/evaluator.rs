@@ -1,0 +1,1516 @@
+//! Evaluation from a bound template to a resolved plan tree.
+//!
+//! The evaluator walks the bound block tree and the inline content that sits
+//! between the blocks. Text offsets decide which content belongs to which
+//! region, so a nested block owns everything inside its own tag span.
+//!
+//! Coordinates are the delicate part. A plan applies to a subtree: the whole
+//! document at the top, or a clone of one loop body inside a repeat. A
+//! [`Frame`] records the container a plan is rooted at and the logical position
+//! where the cloned body starts, so every path and range can be produced in the
+//! coordinates of the plan it lands in. Iteration plans are built directly in
+//! those local coordinates; nothing is translated after the fact.
+
+use std::ops::Range;
+
+use serde_json::Value;
+
+use crate::context::Context;
+use crate::domain::binding::{Block, BlockKind, BoundTemplate, InlineContent};
+use crate::domain::document::projection::ProjectionError;
+use crate::domain::document::{Document, Element, Node, Role};
+use crate::domain::placement::{Placement, classify_block};
+use crate::domain::plan::{Edit, InlineFragment, NodePath, Plan, TextTarget};
+use crate::options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
+use crate::syntax::ast::{Expression, ForNode, IfNode, Node as AstNode, Path, PathSegment};
+
+use super::conversion::{type_name, value_to_string};
+use super::error::RenderError;
+use super::path::{format_path, resolve_path};
+use super::truthiness::is_truthy;
+
+/// Evaluate a bound template against a context and options.
+pub(crate) fn evaluate(
+    document: &Document,
+    bound: &BoundTemplate,
+    context: &Context,
+    options: &TemplateOptions,
+) -> Result<Plan, RenderError> {
+    Evaluator::new(document, bound, context, options).run()
+}
+
+/// Options lowered once, so no later stage reads `TemplateOptions`.
+#[derive(Debug, Clone, Copy)]
+struct Options {
+    missing: MissingValuePolicy,
+    line_break: LineBreakPolicy,
+    preserve_whitespace: bool,
+}
+
+impl From<&TemplateOptions> for Options {
+    fn from(options: &TemplateOptions) -> Self {
+        Self {
+            missing: options.missing_value_policy,
+            line_break: options.line_break_policy,
+            preserve_whitespace: options.preserve_whitespace,
+        }
+    }
+}
+
+/// One loop item in the scope stack.
+#[derive(Debug, Clone)]
+struct LoopItem<'a> {
+    name: String,
+    value: &'a Value,
+    index: usize,
+    len: usize,
+}
+
+/// A value resolved against a scope.
+#[derive(Debug)]
+enum Resolved<'a> {
+    /// Borrowed from the context or a loop item.
+    Borrowed(&'a Value),
+    /// Computed, such as loop metadata.
+    Owned(Value),
+}
+
+impl Resolved<'_> {
+    fn value(&self) -> &Value {
+        match self {
+            Resolved::Borrowed(value) => value,
+            Resolved::Owned(value) => value,
+        }
+    }
+}
+
+/// The scope stack for one evaluation path.
+#[derive(Debug, Clone)]
+struct EvalScope<'a> {
+    root: &'a Value,
+    items: Vec<LoopItem<'a>>,
+}
+
+impl<'a> EvalScope<'a> {
+    fn new(root: &'a Value) -> Self {
+        Self {
+            root,
+            items: Vec::new(),
+        }
+    }
+
+    fn child(&self, item: LoopItem<'a>) -> Self {
+        let mut items = self.items.clone();
+        items.push(item);
+        Self {
+            root: self.root,
+            items,
+        }
+    }
+
+    fn innermost(&self) -> Option<&LoopItem<'a>> {
+        self.items.last()
+    }
+
+    /// Resolve a path, checking loop items before the context root.
+    fn resolve(&self, path: &Path) -> Result<Option<Resolved<'a>>, RenderError> {
+        if let [segment] = path.segments.as_slice() {
+            match segment {
+                PathSegment::Current => {
+                    let item = self
+                        .innermost()
+                        .ok_or(RenderError::CurrentItemOutsideLoop)?;
+                    return Ok(Some(Resolved::Borrowed(item.value)));
+                }
+                PathSegment::Field(name) if name.starts_with('@') => {
+                    let item = self
+                        .innermost()
+                        .ok_or_else(|| RenderError::MetaOutsideLoop { name: name.clone() })?;
+                    return Ok(Some(Resolved::Owned(meta_value(name, item)?)));
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(PathSegment::Field(name)) = path.segments.first() {
+            for item in self.items.iter().rev() {
+                if &item.name != name {
+                    continue;
+                }
+                if path.segments.len() == 1 {
+                    return Ok(Some(Resolved::Borrowed(item.value)));
+                }
+                let tail = Path::new(path.segments[1..].to_vec());
+                return resolve_path(item.value, &tail).map(|value| value.map(Resolved::Borrowed));
+            }
+        }
+
+        resolve_path(self.root, path).map(|value| value.map(Resolved::Borrowed))
+    }
+}
+
+fn meta_value(name: &str, item: &LoopItem<'_>) -> Result<Value, RenderError> {
+    match name {
+        "@index" => Ok(Value::from(item.index)),
+        "@first" => Ok(Value::Bool(item.index == 0)),
+        "@last" => Ok(Value::Bool(item.index + 1 == item.len)),
+        other => Err(RenderError::UnsupportedBlockPlacement {
+            message: format!("unknown loop metadata '{other}'"),
+            part: None,
+        }),
+    }
+}
+
+/// A resolved iterable, borrowed from the context or empty.
+#[derive(Debug, Clone, Copy)]
+enum Iterable<'a> {
+    Borrowed(&'a [Value]),
+    Empty,
+}
+
+impl<'a> Iterable<'a> {
+    fn len(self) -> usize {
+        match self {
+            Iterable::Borrowed(items) => items.len(),
+            Iterable::Empty => 0,
+        }
+    }
+
+    fn iter(self) -> std::slice::Iter<'a, Value> {
+        match self {
+            Iterable::Borrowed(items) => items.iter(),
+            Iterable::Empty => [].iter(),
+        }
+    }
+}
+
+/// The inline `for` tag that makes a table row a cloning unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SpecialFor {
+    /// Index into [`BoundTemplate::paragraphs`].
+    paragraph: usize,
+    /// The tag span, relative to the paragraph text.
+    span: Range<usize>,
+    /// Absolute text offset of the tag, used to pick the first one.
+    order: usize,
+}
+
+/// A table row whose inline `for` loop clones the whole row.
+#[derive(Debug, Clone)]
+struct SpecialRow {
+    /// The row's sibling index in its table.
+    row_index: usize,
+    /// The table path from the document root.
+    table_path: Vec<usize>,
+    /// The row text range in the concatenated text.
+    text_span: Range<usize>,
+    /// The loop variable name.
+    item: String,
+    /// The iterable expression.
+    iterable: Expression,
+    /// The tag that drives the clone.
+    driver: SpecialFor,
+}
+
+/// The kind of logical unit a range counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Blocks,
+    Rows,
+}
+
+/// The coordinates of the plan currently being built.
+#[derive(Debug, Clone, Copy)]
+enum Frame<'a> {
+    /// The whole document. Paths are already absolute.
+    Root,
+    /// A clone of a loop body. Paths are relative to the cloned container.
+    Body {
+        /// The container element the body was taken from.
+        container: &'a Element,
+        /// The absolute path of that container.
+        container_path: &'a [usize],
+        /// Whether the body units are blocks or rows.
+        unit: Unit,
+        /// The logical index in the container where the body starts.
+        body_start: usize,
+    },
+}
+
+impl Frame<'_> {
+    /// Map an absolute path into the current plan's coordinates.
+    fn localize(&self, path: &[usize]) -> Option<Vec<usize>> {
+        match self {
+            Frame::Root => Some(path.to_vec()),
+            Frame::Body {
+                container,
+                container_path,
+                unit,
+                body_start,
+            } => {
+                let rest = path.strip_prefix(*container_path)?;
+                if rest.is_empty() {
+                    return Some(Vec::new());
+                }
+                let index = logical_index(container, *unit, rest[0]).checked_sub(*body_start)?;
+                let mut out = Vec::with_capacity(rest.len());
+                out.push(index);
+                out.extend_from_slice(&rest[1..]);
+                Some(out)
+            }
+        }
+    }
+
+    /// Map an absolute logical range into the current plan's coordinates.
+    ///
+    /// Only a range directly inside the frame's container shifts; a range in a
+    /// deeper container is copied verbatim with that container.
+    fn localize_range(&self, parent: &[usize], range: &Range<usize>) -> Option<Range<usize>> {
+        match self {
+            Frame::Root => Some(range.clone()),
+            Frame::Body {
+                container_path,
+                body_start,
+                ..
+            } => {
+                if parent == *container_path {
+                    Some(
+                        range.start.checked_sub(*body_start)?
+                            ..range.end.checked_sub(*body_start)?,
+                    )
+                } else {
+                    Some(range.clone())
+                }
+            }
+        }
+    }
+}
+
+/// The evaluator, with the rows that drive inline loops found once per render.
+struct Evaluator<'a> {
+    document: &'a Document,
+    bound: &'a BoundTemplate,
+    context: &'a Context,
+    options: Options,
+    special_rows: Vec<SpecialRow>,
+}
+
+impl<'a> Evaluator<'a> {
+    fn new(
+        document: &'a Document,
+        bound: &'a BoundTemplate,
+        context: &'a Context,
+        options: &TemplateOptions,
+    ) -> Self {
+        Self {
+            document,
+            bound,
+            context,
+            options: Options::from(options),
+            special_rows: find_special_rows(bound),
+        }
+    }
+
+    fn run(&self) -> Result<Plan, RenderError> {
+        let scope = EvalScope::new(self.context.root());
+        let span = 0..self.bound.text().len();
+        let edits = self.evaluate_span(span, self.bound.blocks(), &Frame::Root, &scope)?;
+        self.plan(edits)
+    }
+
+    /// Evaluate everything inside one text span that is not owned by a block.
+    fn evaluate_span(
+        &self,
+        span: Range<usize>,
+        blocks: &[Block],
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let mut edits = Vec::new();
+
+        let blocks: Vec<&Block> = blocks
+            .iter()
+            .filter(|block| within(&span, &full_span(block)))
+            .collect();
+
+        let specials: Vec<&SpecialRow> = self
+            .special_rows
+            .iter()
+            .filter(|row| {
+                within(&span, &row.text_span)
+                    && !blocks
+                        .iter()
+                        .any(|block| within(&full_span(block), &row.text_span))
+            })
+            .collect();
+
+        for content in self.bound.inline() {
+            let paragraph = &self.bound.paragraphs()[content.paragraph];
+            let range = paragraph.text_start..paragraph.text_end;
+            if !within(&span, &range) {
+                continue;
+            }
+            if blocks.iter().any(|block| within(&full_span(block), &range)) {
+                continue;
+            }
+            if specials.iter().any(|row| within(&row.text_span, &range)) {
+                continue;
+            }
+            edits.extend(self.evaluate_inline(content, frame, scope, None)?);
+        }
+
+        for row in &specials {
+            edits.extend(self.evaluate_special_row(row, &blocks, frame, scope)?);
+        }
+
+        for block in &blocks {
+            if specials
+                .iter()
+                .any(|row| within(&row.text_span, &full_span(block)))
+            {
+                continue;
+            }
+            edits.extend(self.evaluate_block(block, frame, scope)?);
+        }
+
+        Ok(edits)
+    }
+
+    fn evaluate_block(
+        &self,
+        block: &Block,
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let placement =
+            classify_block(self.document, block, self.bound.part()).map_err(|error| {
+                RenderError::UnsupportedBlockPlacement {
+                    message: error.to_string(),
+                    part: Some(self.bound.part().to_owned()),
+                }
+            })?;
+
+        match placement {
+            Placement::BlockRange { parent, body, .. } => {
+                self.evaluate_loop(block, &parent, &body, Unit::Blocks, frame, scope)
+            }
+            Placement::RowRange { table, body, .. } => {
+                self.evaluate_loop(block, &table, &body, Unit::Rows, frame, scope)
+            }
+            Placement::ConditionalBlocks { parent, .. } => {
+                self.evaluate_conditional(block, &parent, Unit::Blocks, frame, scope)
+            }
+            Placement::ConditionalRows { table, .. } => {
+                self.evaluate_conditional(block, &table, Unit::Rows, frame, scope)
+            }
+            Placement::SingleRow { .. } | Placement::ConditionalInline { .. } => {
+                Err(self.invalid("a structural block cannot have an inline placement"))
+            }
+        }
+    }
+
+    fn evaluate_loop(
+        &self,
+        block: &Block,
+        container_path: &[usize],
+        body: &Range<usize>,
+        unit: Unit,
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let BlockKind::Loop { item, iterable } = &block.kind else {
+            return Err(self.invalid("a loop placement belongs to a non loop block"));
+        };
+
+        let array = self.resolve_iterable(iterable, scope)?;
+        let container = self.container(container_path)?;
+        let body_start = logical_index(container, unit, body.start);
+        let child_frame = Frame::Body {
+            container,
+            container_path,
+            unit,
+            body_start,
+        };
+        let body_span = block.open.span.end..block.close.span.start;
+
+        let mut iterations = Vec::with_capacity(array.len());
+        for (index, value) in array.iter().enumerate() {
+            let child_scope = scope.child(LoopItem {
+                name: item.clone(),
+                value,
+                index,
+                len: array.len(),
+            });
+            let edits = self.evaluate_span(
+                body_span.clone(),
+                &block.children,
+                &child_frame,
+                &child_scope,
+            )?;
+            iterations.push(self.plan(edits)?);
+        }
+
+        let parent = self.localize(frame, container_path)?;
+        let logical = logical_range(container, unit, body);
+        let range = self.localize_range(frame, container_path, &logical)?;
+        let mut edits = vec![match unit {
+            Unit::Blocks => Edit::RepeatBlocks {
+                parent: NodePath::new(parent),
+                range,
+                iterations,
+            },
+            Unit::Rows => Edit::RepeatRows {
+                parent: NodePath::new(parent),
+                range,
+                iterations,
+            },
+        }];
+        edits.extend(self.marker_removals(block, container_path, container, unit, frame)?);
+        Ok(edits)
+    }
+
+    fn evaluate_conditional(
+        &self,
+        block: &Block,
+        container_path: &[usize],
+        unit: Unit,
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let BlockKind::Conditional { condition, .. } = &block.kind else {
+            return Err(self.invalid("a conditional placement belongs to a non conditional block"));
+        };
+
+        let truthy = is_truthy(&self.evaluate_condition(condition, scope)?);
+        let container = self.container(container_path)?;
+
+        let winning = if truthy {
+            block.open.span.end
+                ..block
+                    .else_site
+                    .as_ref()
+                    .map_or(block.close.span.start, |site| site.span.start)
+        } else {
+            match &block.else_site {
+                Some(site) => site.span.end..block.close.span.start,
+                // An empty span at the start matches no inline content and no
+                // child block, so it stands in for "no branch".
+                None => 0..0,
+            }
+        };
+
+        let mut edits = self.evaluate_span(winning, &block.children, frame, scope)?;
+        edits.extend(self.conditional_removals(
+            block,
+            container_path,
+            container,
+            unit,
+            truthy,
+            frame,
+        )?);
+        Ok(edits)
+    }
+
+    fn evaluate_special_row(
+        &self,
+        row: &SpecialRow,
+        blocks: &[&Block],
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let array = self.resolve_iterable(&row.iterable, scope)?;
+        let container = self.container(&row.table_path)?;
+        let body_start = logical_index(container, Unit::Rows, row.row_index);
+        let child_frame = Frame::Body {
+            container,
+            container_path: &row.table_path,
+            unit: Unit::Rows,
+            body_start,
+        };
+        let row_blocks: Vec<&Block> = blocks
+            .iter()
+            .copied()
+            .filter(|block| within(&row.text_span, &full_span(block)))
+            .collect();
+
+        let mut iterations = Vec::with_capacity(array.len());
+        for (index, value) in array.iter().enumerate() {
+            let child_scope = scope.child(LoopItem {
+                name: row.item.clone(),
+                value,
+                index,
+                len: array.len(),
+            });
+            let mut edits = Vec::new();
+
+            for content in self.bound.inline() {
+                let paragraph = &self.bound.paragraphs()[content.paragraph];
+                let range = paragraph.text_start..paragraph.text_end;
+                if !within(&row.text_span, &range) {
+                    continue;
+                }
+                if row_blocks
+                    .iter()
+                    .any(|block| within(&full_span(block), &range))
+                {
+                    continue;
+                }
+                edits.extend(self.evaluate_inline(
+                    content,
+                    &child_frame,
+                    &child_scope,
+                    Some(&row.driver),
+                )?);
+            }
+
+            for block in &row_blocks {
+                edits.extend(self.evaluate_block(block, &child_frame, &child_scope)?);
+            }
+
+            iterations.push(self.plan(edits)?);
+        }
+
+        let parent = self.localize(frame, &row.table_path)?;
+        let logical = logical_index(container, Unit::Rows, row.row_index)
+            ..logical_index(container, Unit::Rows, row.row_index) + 1;
+        let range = self.localize_range(frame, &row.table_path, &logical)?;
+
+        Ok(vec![Edit::RepeatRows {
+            parent: NodePath::new(parent),
+            range,
+            iterations,
+        }])
+    }
+
+    fn evaluate_inline(
+        &self,
+        content: &InlineContent,
+        frame: &Frame<'_>,
+        scope: &EvalScope<'_>,
+        special: Option<&SpecialFor>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let mut edits = Vec::new();
+
+        for node in &content.nodes {
+            match node {
+                AstNode::Text(_) => {}
+                AstNode::Comment(comment) => {
+                    edits.push(self.replace(
+                        content,
+                        comment.span.start..comment.span.end,
+                        Vec::new(),
+                        frame,
+                    )?);
+                }
+                AstNode::Variable(variable) => {
+                    let fragments = self.fragments(&variable.expression, scope)?;
+                    edits.push(self.replace(
+                        content,
+                        variable.span.start..variable.span.end,
+                        fragments,
+                        frame,
+                    )?);
+                }
+                AstNode::If(if_node) => {
+                    let branch = self.choose_branch(if_node, scope)?;
+                    let fragments = self.render_nodes(content.paragraph, branch, scope, special)?;
+                    edits.push(self.replace(
+                        content,
+                        if_node.span.start..if_node.span.end,
+                        fragments,
+                        frame,
+                    )?);
+                }
+                AstNode::For(for_node) => {
+                    let fragments = self.render_for(content.paragraph, for_node, scope, special)?;
+                    edits.push(self.replace(
+                        content,
+                        for_node.span.start..for_node.span.end,
+                        fragments,
+                        frame,
+                    )?);
+                }
+            }
+        }
+
+        Ok(edits)
+    }
+
+    fn render_nodes(
+        &self,
+        paragraph: usize,
+        nodes: &[AstNode],
+        scope: &EvalScope<'_>,
+        special: Option<&SpecialFor>,
+    ) -> Result<Vec<InlineFragment>, RenderError> {
+        let mut fragments = Vec::new();
+        for node in nodes {
+            match node {
+                AstNode::Text(text) => fragments.push(InlineFragment::Text(text.text.clone())),
+                AstNode::Comment(_) => {}
+                AstNode::Variable(variable) => {
+                    fragments.extend(self.fragments(&variable.expression, scope)?);
+                }
+                AstNode::If(if_node) => {
+                    let branch = self.choose_branch(if_node, scope)?;
+                    fragments.extend(self.render_nodes(paragraph, branch, scope, special)?);
+                }
+                AstNode::For(for_node) => {
+                    fragments.extend(self.render_for(paragraph, for_node, scope, special)?);
+                }
+            }
+        }
+        Ok(fragments)
+    }
+
+    fn render_for(
+        &self,
+        paragraph: usize,
+        for_node: &ForNode,
+        scope: &EvalScope<'_>,
+        special: Option<&SpecialFor>,
+    ) -> Result<Vec<InlineFragment>, RenderError> {
+        if is_special(paragraph, for_node, special) {
+            return self.render_nodes(paragraph, &for_node.body, scope, special);
+        }
+
+        let array = self.resolve_iterable(&for_node.iterable, scope)?;
+        let mut fragments = Vec::new();
+        for (index, value) in array.iter().enumerate() {
+            let child = scope.child(LoopItem {
+                name: for_node.item_name.clone(),
+                value,
+                index,
+                len: array.len(),
+            });
+            fragments.extend(self.render_nodes(paragraph, &for_node.body, &child, special)?);
+        }
+        Ok(fragments)
+    }
+
+    fn choose_branch<'b>(
+        &self,
+        if_node: &'b IfNode,
+        scope: &EvalScope<'_>,
+    ) -> Result<&'b [AstNode], RenderError> {
+        let value = self.evaluate_condition(&if_node.condition, scope)?;
+        if is_truthy(&value) {
+            Ok(&if_node.then_branch)
+        } else {
+            Ok(if_node.else_branch.as_deref().unwrap_or(&[]))
+        }
+    }
+
+    fn evaluate_condition(
+        &self,
+        expression: &Expression,
+        scope: &EvalScope<'_>,
+    ) -> Result<Value, RenderError> {
+        match expression {
+            Expression::Path(path) => Ok(scope
+                .resolve(path)?
+                .map(|resolved| resolved.value().clone())
+                .unwrap_or(Value::Null)),
+            Expression::Not(inner) => {
+                let value = self.evaluate_condition(inner, scope)?;
+                Ok(Value::Bool(!is_truthy(&value)))
+            }
+        }
+    }
+
+    fn fragments(
+        &self,
+        expression: &Expression,
+        scope: &EvalScope<'_>,
+    ) -> Result<Vec<InlineFragment>, RenderError> {
+        let path = match expression {
+            Expression::Path(path) => path,
+            Expression::Not(_) => {
+                return Err(self.invalid("'not' is not supported in a variable placeholder"));
+            }
+        };
+
+        let text = match scope.resolve(path)? {
+            Some(resolved) => value_to_string(resolved.value())?,
+            None => match self.options.missing {
+                MissingValuePolicy::Error => {
+                    return Err(RenderError::MissingValue {
+                        path: format_path(path),
+                        part: Some(self.bound.part().to_owned()),
+                    });
+                }
+                MissingValuePolicy::Empty => String::new(),
+                MissingValuePolicy::KeepPlaceholder => {
+                    format!("{{{{{}}}}}", format_path(path))
+                }
+            },
+        };
+
+        Ok(self.lower(&text))
+    }
+
+    fn lower(&self, text: &str) -> Vec<InlineFragment> {
+        let segments = split_lines(text);
+        let mut fragments = Vec::with_capacity(segments.len() * 2);
+        for (index, segment) in segments.into_iter().enumerate() {
+            if index > 0 {
+                fragments.push(match self.options.line_break {
+                    LineBreakPolicy::InsertWordBreak => InlineFragment::LineBreak,
+                    LineBreakPolicy::SplitParagraph => InlineFragment::ParagraphBreak,
+                });
+            }
+            fragments.push(InlineFragment::Text(segment.to_owned()));
+        }
+        fragments
+    }
+
+    fn resolve_iterable<'b>(
+        &self,
+        expression: &Expression,
+        scope: &EvalScope<'b>,
+    ) -> Result<Iterable<'b>, RenderError> {
+        let path = match expression {
+            Expression::Path(path) => path,
+            Expression::Not(_) => return Err(self.invalid("'not' is not a valid iterable")),
+        };
+
+        match scope.resolve(path)? {
+            None => Ok(Iterable::Empty),
+            Some(Resolved::Borrowed(Value::Null)) => Ok(Iterable::Empty),
+            Some(Resolved::Borrowed(Value::Array(items))) => Ok(Iterable::Borrowed(items)),
+            Some(Resolved::Owned(Value::Null)) => Ok(Iterable::Empty),
+            Some(other) => Err(RenderError::ExpectedIterable {
+                path: format_path(path),
+                actual: type_name(other.value()).to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            }),
+        }
+    }
+
+    fn replace(
+        &self,
+        content: &InlineContent,
+        span: Range<usize>,
+        fragments: Vec<InlineFragment>,
+        frame: &Frame<'_>,
+    ) -> Result<Edit, RenderError> {
+        let paragraph = &self.bound.paragraphs()[content.paragraph];
+        let slices =
+            paragraph
+                .projection
+                .resolve(span.start, span.end)
+                .map_err(|error| match error {
+                    ProjectionError::TextSpansContainers { containers } => {
+                        RenderError::TextSpansContainers {
+                            part: self.bound.part().to_owned(),
+                            paragraph: paragraph.path.clone(),
+                            containers,
+                        }
+                    }
+                })?;
+        let path = self.localize(frame, &paragraph.path)?;
+        Ok(Edit::ReplaceText {
+            target: TextTarget {
+                paragraph: NodePath::new(path),
+                slices,
+            },
+            fragments,
+            preserve_space: self.options.preserve_whitespace,
+        })
+    }
+
+    fn conditional_removals(
+        &self,
+        block: &Block,
+        container_path: &[usize],
+        container: &Element,
+        unit: Unit,
+        truthy: bool,
+        frame: &Frame<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let open = marker_logical(container, unit, block.open.index);
+        let close = marker_logical(container, unit, block.close.index);
+        let else_tag = block
+            .else_site
+            .as_ref()
+            .map(|site| marker_logical(container, unit, site.index));
+
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        if truthy {
+            match else_tag {
+                Some(else_tag) => {
+                    ranges.push(open);
+                    ranges.push(else_tag.start..close.end);
+                }
+                None => {
+                    ranges.push(open);
+                    ranges.push(close);
+                }
+            }
+        } else {
+            match else_tag {
+                Some(else_tag) => {
+                    ranges.push(open.start..else_tag.end);
+                    ranges.push(close);
+                }
+                None => ranges.push(open.start..close.end),
+            }
+        }
+
+        let parent = self.localize(frame, container_path)?;
+        let mut edits = Vec::with_capacity(ranges.len());
+        for logical in ranges {
+            let range = self.localize_range(frame, container_path, &logical)?;
+            edits.push(match unit {
+                Unit::Blocks => Edit::RemoveBlocks {
+                    parent: NodePath::new(parent.clone()),
+                    range,
+                },
+                Unit::Rows => Edit::RemoveRows {
+                    parent: NodePath::new(parent.clone()),
+                    range,
+                },
+            });
+        }
+        Ok(edits)
+    }
+
+    fn marker_removals(
+        &self,
+        block: &Block,
+        container_path: &[usize],
+        container: &Element,
+        unit: Unit,
+        frame: &Frame<'_>,
+    ) -> Result<Vec<Edit>, RenderError> {
+        let parent = self.localize(frame, container_path)?;
+        let mut edits = Vec::with_capacity(2);
+        for site in [&block.open, &block.close] {
+            let logical = marker_logical(container, unit, site.index);
+            let range = self.localize_range(frame, container_path, &logical)?;
+            edits.push(match unit {
+                Unit::Blocks => Edit::RemoveBlocks {
+                    parent: NodePath::new(parent.clone()),
+                    range,
+                },
+                Unit::Rows => Edit::RemoveRows {
+                    parent: NodePath::new(parent.clone()),
+                    range,
+                },
+            });
+        }
+        Ok(edits)
+    }
+
+    fn localize(&self, frame: &Frame<'_>, path: &[usize]) -> Result<Vec<usize>, RenderError> {
+        frame
+            .localize(path)
+            .ok_or_else(|| RenderError::InvalidPlanTarget {
+                path: path.to_vec(),
+            })
+    }
+
+    fn localize_range(
+        &self,
+        frame: &Frame<'_>,
+        parent: &[usize],
+        range: &Range<usize>,
+    ) -> Result<Range<usize>, RenderError> {
+        frame
+            .localize_range(parent, range)
+            .ok_or_else(|| RenderError::InvalidPlanTarget {
+                path: parent.to_vec(),
+            })
+    }
+
+    fn container(&self, path: &[usize]) -> Result<&'a Element, RenderError> {
+        self.document
+            .root()
+            .at(path)
+            .ok_or_else(|| RenderError::InvalidPlanTarget {
+                path: path.to_vec(),
+            })
+    }
+
+    fn plan(&self, edits: Vec<Edit>) -> Result<Plan, RenderError> {
+        Plan::new(edits).map_err(|error| RenderError::InvalidPlan {
+            message: error.to_string(),
+        })
+    }
+
+    fn invalid(&self, message: &str) -> RenderError {
+        RenderError::UnsupportedBlockPlacement {
+            message: message.to_owned(),
+            part: Some(self.bound.part().to_owned()),
+        }
+    }
+}
+
+/// Find the rows whose inline `for` loop clones the whole row.
+fn find_special_rows(bound: &BoundTemplate) -> Vec<SpecialRow> {
+    let mut rows: Vec<Option<SpecialRow>> = vec![None; bound.rows().len()];
+
+    for content in bound.inline() {
+        let paragraph = &bound.paragraphs()[content.paragraph];
+        let Some(row_index) = paragraph.enclosing_row else {
+            continue;
+        };
+        for node in &content.nodes {
+            let AstNode::For(for_node) = node else {
+                continue;
+            };
+            let row = &bound.rows()[row_index];
+            let candidate = SpecialRow {
+                row_index: row.path.last().copied().unwrap_or(0),
+                table_path: row.table_path.clone(),
+                text_span: row.text_start..row.text_end,
+                item: for_node.item_name.clone(),
+                iterable: for_node.iterable.clone(),
+                driver: SpecialFor {
+                    paragraph: content.paragraph,
+                    span: for_node.span.start..for_node.span.end,
+                    order: paragraph.text_start + for_node.span.start,
+                },
+            };
+            match &rows[row_index] {
+                Some(existing) if existing.driver.order <= candidate.driver.order => {}
+                _ => rows[row_index] = Some(candidate),
+            }
+        }
+    }
+
+    rows.into_iter().flatten().collect()
+}
+
+fn is_special(paragraph: usize, for_node: &ForNode, special: Option<&SpecialFor>) -> bool {
+    special.is_some_and(|special| {
+        special.paragraph == paragraph
+            && special.span.start == for_node.span.start
+            && special.span.end == for_node.span.end
+    })
+}
+
+fn full_span(block: &Block) -> Range<usize> {
+    block.open.span.start..block.close.span.end
+}
+
+fn within(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+fn is_unit(node: &Node, unit: Unit) -> bool {
+    node.as_element().is_some_and(|element| match unit {
+        Unit::Blocks => element.role().is_block(),
+        Unit::Rows => element.role() == Role::Row,
+    })
+}
+
+/// The position of a physical child index in a container's logical unit list.
+fn logical_index(container: &Element, unit: Unit, physical: usize) -> usize {
+    container
+        .children()
+        .iter()
+        .take(physical)
+        .filter(|node| is_unit(node, unit))
+        .count()
+}
+
+fn logical_range(container: &Element, unit: Unit, physical: &Range<usize>) -> Range<usize> {
+    logical_index(container, unit, physical.start)..logical_index(container, unit, physical.end)
+}
+
+fn marker_logical(container: &Element, unit: Unit, physical: usize) -> Range<usize> {
+    let start = logical_index(container, unit, physical);
+    start..start + 1
+}
+
+/// Split a value on newlines, treating CRLF, CR and LF as one break.
+fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                segments.push(&text[start..index]);
+                index += 1;
+                if index < bytes.len() && bytes[index] == b'\n' {
+                    index += 1;
+                }
+                start = index;
+            }
+            b'\n' => {
+                segments.push(&text[start..index]);
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+
+    segments.push(&text[start..]);
+    segments
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::domain::binding::bind;
+    use crate::domain::document::{Document, TextNode};
+    use crate::domain::plan::apply;
+    use serde_json::json;
+
+    fn element(name: &str, role: Role, children: Vec<Node>) -> Element {
+        Element::new(
+            name.to_owned(),
+            role,
+            format!("<{name}>").into_bytes(),
+            format!("</{name}>").into_bytes(),
+            false,
+            children,
+        )
+    }
+
+    fn text_node(value: &str) -> Node {
+        Node::Text(TextNode::original(
+            value.as_bytes().to_vec(),
+            value.to_owned(),
+        ))
+    }
+
+    fn run(value: &str) -> Node {
+        Node::Element(element(
+            "w:r",
+            Role::Run,
+            vec![Node::Element(element(
+                "w:t",
+                Role::Text,
+                vec![text_node(value)],
+            ))],
+        ))
+    }
+
+    fn paragraph(value: &str) -> Node {
+        Node::Element(element("w:p", Role::Paragraph, vec![run(value)]))
+    }
+
+    fn cell(paragraphs: Vec<Node>) -> Node {
+        Node::Element(element("w:tc", Role::Cell, paragraphs))
+    }
+
+    fn row(cells: Vec<Node>) -> Node {
+        Node::Element(element("w:tr", Role::Row, cells))
+    }
+
+    fn row_text(value: &str) -> Node {
+        row(vec![cell(vec![paragraph(value)])])
+    }
+
+    fn table(rows: Vec<Node>) -> Node {
+        Node::Element(element("w:tbl", Role::Table, rows))
+    }
+
+    fn document(children: Vec<Node>) -> Document {
+        let body = element("w:body", Role::Body, children);
+        let root = element("w:document", Role::Document, vec![Node::Element(body)]);
+        Document::new(Vec::new(), root, Vec::new(), "w".to_owned())
+    }
+
+    fn evaluate_tree(
+        children: Vec<Node>,
+        context: Value,
+        options: &TemplateOptions,
+    ) -> Result<Element, RenderError> {
+        let document = document(children);
+        let bound = bind(&document, "word/document.xml").unwrap();
+        let plan = evaluate(&document, &bound, &Context::from_json(context), options)?;
+        Ok(apply(document.root(), &plan, document.word_prefix()).expect("apply"))
+    }
+
+    fn render(children: Vec<Node>, context: Value) -> Element {
+        evaluate_tree(children, context, &TemplateOptions::default()).unwrap()
+    }
+
+    fn count_role(element: &Element, role: Role) -> usize {
+        let mut count = usize::from(element.role() == role);
+        for child in element.children() {
+            if let Node::Element(child) = child {
+                count += count_role(child, role);
+            }
+        }
+        count
+    }
+
+    fn has_element(element: &Element, name: &str) -> bool {
+        if element.name() == name {
+            return true;
+        }
+        element
+            .children()
+            .iter()
+            .filter_map(Node::as_element)
+            .any(|child| has_element(child, name))
+    }
+
+    fn any_preserve_space(element: &Element) -> bool {
+        for child in element.children() {
+            match child {
+                Node::Text(node) if node.preserve_space() => return true,
+                Node::Element(child) if any_preserve_space(child) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn ac1_variable_replaces_text() {
+        let out = render(
+            vec![paragraph("Hello {{user.name}}!")],
+            json!({"user": {"name": "Ada"}}),
+        );
+        let text = out.text();
+        assert_eq!(text, "Hello Ada!");
+    }
+
+    #[test]
+    fn ac2_block_conditional_keeps_winning_branch() {
+        let children = vec![
+            paragraph("{% if admin %}"),
+            paragraph("admin"),
+            paragraph("{% endif %}"),
+        ];
+        let yes = render(children.clone(), json!({"admin": true}));
+        assert_eq!(yes.text(), "admin");
+
+        let no = render(children, json!({"admin": false}));
+        assert_eq!(no.text(), "");
+    }
+
+    #[test]
+    fn ac2_conditional_with_else_removes_losing_branch() {
+        let children = vec![
+            paragraph("{% if admin %}"),
+            paragraph("yes"),
+            paragraph("{% else %}"),
+            paragraph("no"),
+            paragraph("{% endif %}"),
+        ];
+        let yes = render(children.clone(), json!({"admin": true}));
+        assert_eq!(yes.text(), "yes");
+
+        let no = render(children, json!({"admin": false}));
+        assert_eq!(no.text(), "no");
+    }
+
+    #[test]
+    fn ac2_row_conditional_removes_rows() {
+        let children = vec![table(vec![
+            row_text("{% if admin %}"),
+            row_text("yes"),
+            row_text("{% endif %}"),
+        ])];
+        let yes = render(children.clone(), json!({"admin": true}));
+        assert_eq!(count_role(&yes, Role::Row), 1);
+        assert_eq!(yes.text(), "yes");
+
+        let no = render(children, json!({"admin": false}));
+        assert_eq!(count_role(&no, Role::Row), 1);
+        assert_eq!(no.text(), "");
+    }
+
+    #[test]
+    fn ac3_loop_repeats_body_once_per_item() {
+        let children = vec![
+            paragraph("{% for item in items %}"),
+            paragraph("{{item.name}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(
+            children,
+            json!({"items": [{"name": "Pen"}, {"name": "Pad"}]}),
+        );
+        let text = out.text();
+        assert_eq!(text, "PenPad");
+    }
+
+    #[test]
+    fn ac3_row_loop_repeats_rows() {
+        let children = vec![table(vec![
+            row_text("{% for item in items %}"),
+            row_text("{{item.name}}"),
+            row_text("{% endfor %}"),
+        ])];
+        let out = render(
+            children,
+            json!({"items": [{"name": "Pen"}, {"name": "Pad"}]}),
+        );
+        assert_eq!(count_role(&out, Role::Row), 2);
+        assert_eq!(out.text(), "PenPad");
+    }
+
+    #[test]
+    fn ac4_nested_loops_produce_nested_plans() {
+        let children = vec![
+            paragraph("{% for order in orders %}"),
+            paragraph("{{order.id}}"),
+            paragraph("{% for item in order.items %}"),
+            paragraph("{{item.name}}"),
+            paragraph("{% endfor %}"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(
+            children,
+            json!({"orders": [
+                {"id": "O1", "items": [{"name": "Pen"}, {"name": "Pad"}]},
+                {"id": "O2", "items": [{"name": "Ruler"}]}
+            ]}),
+        );
+        assert_eq!(out.text(), "O1PenPadO2Ruler");
+    }
+
+    #[test]
+    fn ac4_loop_inside_a_cell_of_a_row_loop() {
+        let children = vec![table(vec![
+            row_text("{% for order in orders %}"),
+            row(vec![
+                cell(vec![paragraph("{{order.id}}")]),
+                cell(vec![
+                    paragraph("{% for item in order.items %}"),
+                    paragraph("{{item.name}}"),
+                    paragraph("{% endfor %}"),
+                ]),
+            ]),
+            row_text("{% endfor %}"),
+        ])];
+        let out = render(
+            children,
+            json!({"orders": [
+                {"id": "O1", "items": [{"name": "Pen"}, {"name": "Pad"}]},
+                {"id": "O2", "items": [{"name": "Ruler"}]}
+            ]}),
+        );
+        assert_eq!(out.text(), "O1PenPadO2Ruler");
+    }
+
+    #[test]
+    fn ac5_missing_and_null_iterables_are_empty() {
+        let children = vec![
+            paragraph("{% for item in items %}"),
+            paragraph("{{item.name}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let missing = render(children.clone(), json!({}));
+        assert_eq!(missing.text(), "");
+
+        let null = render(children, json!({"items": null}));
+        assert_eq!(null.text(), "");
+    }
+
+    #[test]
+    fn ac6_non_array_iterable_is_an_error() {
+        let children = vec![
+            paragraph("{% for item in items %}"),
+            paragraph("{{item}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let error = evaluate_tree(
+            children,
+            json!({"items": "nope"}),
+            &TemplateOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, RenderError::ExpectedIterable { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn ac7_missing_value_policy_is_resolved() {
+        let body = vec![paragraph("[{{missing}}]")];
+        let error =
+            evaluate_tree(body.clone(), json!({}), &TemplateOptions::default()).unwrap_err();
+        assert!(matches!(error, RenderError::MissingValue { .. }));
+
+        let empty = evaluate_tree(
+            body.clone(),
+            json!({}),
+            &TemplateOptions::default().missing_value_policy(MissingValuePolicy::Empty),
+        )
+        .unwrap();
+        assert_eq!(empty.text(), "[]");
+
+        let kept = evaluate_tree(
+            body,
+            json!({}),
+            &TemplateOptions::default().missing_value_policy(MissingValuePolicy::KeepPlaceholder),
+        )
+        .unwrap();
+        assert_eq!(kept.text(), "[{{missing}}]");
+    }
+
+    #[test]
+    fn ac7_line_break_policy_is_resolved_into_fragments() {
+        let body = vec![paragraph("{{value}}")];
+        let word_break = evaluate_tree(
+            body.clone(),
+            json!({"value": "a\nb"}),
+            &TemplateOptions::default().line_break_policy(LineBreakPolicy::InsertWordBreak),
+        )
+        .unwrap();
+        assert!(has_element(&word_break, "w:br"));
+        assert_eq!(count_role(&word_break, Role::Paragraph), 1);
+
+        let split = evaluate_tree(
+            body,
+            json!({"value": "a\nb"}),
+            &TemplateOptions::default().line_break_policy(LineBreakPolicy::SplitParagraph),
+        )
+        .unwrap();
+        assert_eq!(count_role(&split, Role::Paragraph), 2);
+    }
+
+    #[test]
+    fn ac7_preserve_whitespace_is_resolved_into_the_plan() {
+        let body = vec![paragraph("{{value}}")];
+        let preserved = evaluate_tree(
+            body.clone(),
+            json!({"value": " padded "}),
+            &TemplateOptions::default(),
+        )
+        .unwrap();
+        assert!(any_preserve_space(&preserved));
+
+        let not_preserved = evaluate_tree(
+            body,
+            json!({"value": " padded "}),
+            &TemplateOptions::default().preserve_whitespace(false),
+        )
+        .unwrap();
+        assert!(!any_preserve_space(&not_preserved));
+    }
+
+    #[test]
+    fn ac8_loop_metadata_and_current_item_resolve() {
+        let children = vec![
+            paragraph("{% for tag in tags %}"),
+            paragraph("{{@index}}:{{tag}}:{{@first}}:{{@last}}:{{.}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(children, json!({"tags": ["a", "b"]}));
+        assert_eq!(out.text(), "0:a:true:false:a1:b:false:true:b");
+    }
+
+    #[test]
+    fn ac8_metadata_outside_a_loop_is_an_error() {
+        let error = evaluate_tree(
+            vec![paragraph("{{@index}}")],
+            json!({}),
+            &TemplateOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, RenderError::MetaOutsideLoop { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn ac8_current_item_outside_a_loop_is_an_error() {
+        let error = evaluate_tree(
+            vec![paragraph("{{.}}")],
+            json!({"x": 1}),
+            &TemplateOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, RenderError::CurrentItemOutsideLoop),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn ac9_primitive_array_elements_use_the_conversion_rules() {
+        let children = vec![
+            paragraph("{% for value in values %}"),
+            paragraph("[{{.}}]"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(children, json!({"values": ["text", 42, 2.5, true]}));
+        assert_eq!(out.text(), "[text][42][2.5][true]");
+    }
+
+    #[test]
+    fn inline_conditional_replaces_the_whole_tag_span() {
+        let body = vec![paragraph("a{% if x %}b{% else %}c{% endif %}d")];
+        let yes = render(body.clone(), json!({"x": true}));
+        assert_eq!(yes.text(), "abd");
+
+        let no = render(body, json!({"x": false}));
+        assert_eq!(no.text(), "acd");
+    }
+
+    #[test]
+    fn inline_loop_in_one_row_clones_the_row() {
+        let body = vec![table(vec![row_text(
+            "{% for item in items %}{{item.name}}{% endfor %}",
+        )])];
+        let out = render(body, json!({"items": [{"name": "Pen"}, {"name": "Pad"}]}));
+        assert_eq!(count_role(&out, Role::Row), 2);
+        assert_eq!(out.text(), "PenPad");
+    }
+
+    #[test]
+    fn inline_loop_metadata_works_inside_the_row_clone() {
+        let body = vec![table(vec![row_text(
+            "{% for item in items %}{{@index}}={{item}}{% endfor %}",
+        )])];
+        let out = render(body, json!({"items": ["a", "b"]}));
+        assert_eq!(out.text(), "0=a1=b");
+    }
+
+    #[test]
+    fn a_comment_is_removed() {
+        let out = render(vec![paragraph("a{# gone #}b")], json!({}));
+        assert_eq!(out.text(), "ab");
+    }
+
+    #[test]
+    fn text_after_a_loop_renders_after_every_copy() {
+        let children = vec![
+            paragraph("{% for item in items %}"),
+            paragraph("{{item}}"),
+            paragraph("{% endfor %}"),
+            paragraph("tail"),
+        ];
+        let out = render(children, json!({"items": ["a", "b"]}));
+        assert_eq!(out.text(), "abtail");
+    }
+
+    #[test]
+    fn a_second_loop_after_a_loop_renders() {
+        let children = vec![
+            paragraph("{% for item in first %}"),
+            paragraph("{{item}}"),
+            paragraph("{% endfor %}"),
+            paragraph("{% for item in second %}"),
+            paragraph("{{item}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(children, json!({"first": ["a"], "second": ["b"]}));
+        assert_eq!(out.text(), "ab");
+    }
+
+    #[test]
+    fn split_lines_handles_all_break_styles() {
+        assert_eq!(split_lines("a\nb"), vec!["a", "b"]);
+        assert_eq!(split_lines("a\r\nb"), vec!["a", "b"]);
+        assert_eq!(split_lines("a\rb"), vec!["a", "b"]);
+        assert_eq!(split_lines(""), vec![""]);
+    }
+}

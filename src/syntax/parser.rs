@@ -4,14 +4,14 @@
 //! The parser converts template strings into AST nodes.
 
 use winnow::{
+    Parser,
     ascii::{alpha1, dec_uint, space0, space1},
-    combinator::{alt, delimited, preceded, repeat, separated, terminated},
+    combinator::{alt, delimited, opt, preceded, repeat, separated, terminated},
     stream::{LocatingSlice, Location},
     token::{take_till, take_until, take_while},
-    Parser,
 };
 
-use super::{ast::*, span::Span, SyntaxError};
+use super::{SyntaxError, ast::*, span::Span};
 
 /// Parse a complete template into a vector of nodes.
 pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
@@ -152,9 +152,12 @@ fn path_segment_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<PathSe
     .parse_next(input)
 }
 
-/// Parse an identifier: alphanumeric + underscore.
+/// Parse an identifier: an optional `@` prefix, then alphanumeric + underscore.
+///
+/// The `@` prefix marks loop metadata such as `@index`, `@first` and `@last`.
 fn identifier_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
     (
+        opt('@'),
         alt((alpha1, "_")),
         take_while(0.., |c: char| c.is_alphanumeric() || c == '_'),
     )
@@ -373,6 +376,23 @@ mod tests {
                 _ => panic!("Expected Path expression"),
             },
             _ => panic!("Expected Variable node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_loop_metadata() {
+        for name in ["@index", "@first", "@last"] {
+            let source = format!("{{{{{name}}}}}");
+            let nodes = parse(&source).unwrap();
+            match &nodes[0] {
+                Node::Variable(v) => match &v.expression {
+                    Expression::Path(p) => {
+                        assert_eq!(p.segments, vec![PathSegment::Field(name.to_string())]);
+                    }
+                    _ => panic!("Expected Path expression"),
+                },
+                _ => panic!("Expected Variable node"),
+            }
         }
     }
 

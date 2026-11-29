@@ -270,7 +270,7 @@ fn key(edit: &Edit) -> Vec<usize> {
         Edit::ReplaceText { target, .. } => {
             let mut path = target.paragraph.as_slice().to_vec();
             let offset = target.slices.first().map_or(0, |slice| slice.start);
-            path.push(usize::MAX - offset);
+            path.push(offset);
             path
         }
         Edit::RemoveBlocks { parent, range }
@@ -1142,6 +1142,26 @@ mod tests {
         let descending = apply(&root, &plan(vec![second, first]), "w").unwrap();
         assert_eq!(ascending, descending);
         assert_eq!(ascending.text(), "XYcdefgPQj");
+    }
+
+    #[test]
+    fn text_edits_apply_right_to_left_when_lengths_change() {
+        let root = body(vec![paragraph("a{{x}}b{{y}}c")]);
+        let first = text_edit(
+            vec![0],
+            vec![slice(vec![0, 0], 1, 6)],
+            vec![InlineFragment::Text("LONGER".to_owned())],
+        );
+        let second = text_edit(
+            vec![0],
+            vec![slice(vec![0, 0], 7, 12)],
+            vec![InlineFragment::Text("Z".to_owned())],
+        );
+
+        let ascending = apply(&root, &plan(vec![first.clone(), second.clone()]), "w").unwrap();
+        let descending = apply(&root, &plan(vec![second, first]), "w").unwrap();
+        assert_eq!(ascending, descending);
+        assert_eq!(ascending.text(), "aLONGERbZc");
     }
 
     #[test]

@@ -1,0 +1,95 @@
+//! Evaluation errors.
+//!
+//! These errors are raised while a bound template is evaluated against a
+//! context. They carry the data path and the document part so the caller can
+//! point at the template text that failed.
+
+/// Render error type.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RenderError {
+    /// Value is missing for a placeholder.
+    #[error("missing value for placeholder '{path}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    MissingValue {
+        /// Path that could not be resolved.
+        path: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// Expected an iterable value but found something else.
+    #[error("expected iterable value at '{path}', found {actual}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    ExpectedIterable {
+        /// Path to the value.
+        path: String,
+        /// Actual value kind found.
+        actual: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// Type mismatch during path resolution.
+    #[error("type mismatch at path '{path}': expected {expected}, found {actual}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    TypeMismatch {
+        /// Path being resolved.
+        path: String,
+        /// Expected type.
+        expected: &'static str,
+        /// Actual type found.
+        actual: &'static str,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// Current item (`.`) used outside loop context.
+    #[error("current item '.' can only be used inside loops")]
+    CurrentItemOutsideLoop,
+
+    /// Loop metadata used outside loop context.
+    #[error("loop metadata '{name}' can only be used inside a loop")]
+    MetaOutsideLoop {
+        /// The metadata name, for example `@index`.
+        name: String,
+    },
+
+    /// Cannot convert value to text for insertion.
+    #[error("cannot convert {value_type} to text")]
+    CannotConvertToText {
+        /// Type of value that cannot be converted.
+        value_type: String,
+    },
+
+    /// Block placement is not supported in DOCX structure.
+    #[error("unsupported block placement: {message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    UnsupportedBlockPlacement {
+        /// Description of why placement is unsupported.
+        message: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// A placeholder spans two inline containers.
+    #[error("text span in {part} at paragraph {paragraph:?} crosses inline containers")]
+    TextSpansContainers {
+        /// The part name.
+        part: String,
+        /// The paragraph path.
+        paragraph: Vec<usize>,
+        /// The container identities the span touched.
+        containers: Vec<Option<usize>>,
+    },
+
+    /// A resolved edit points outside the region it belongs to.
+    #[error("plan target {path:?} is outside the region it belongs to")]
+    InvalidPlanTarget {
+        /// The path that could not be mapped.
+        path: Vec<usize>,
+    },
+
+    /// The evaluator produced edits that overlap.
+    #[error("invalid plan: {message}")]
+    InvalidPlan {
+        /// The plan validation message.
+        message: String,
+    },
+}
