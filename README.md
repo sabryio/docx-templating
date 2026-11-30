@@ -46,6 +46,7 @@ Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; e
 - **Byte in, byte out:** `Template::from_bytes` accepts a slice or a `Vec`, and `RenderedDocument` implements `AsRef<[u8]>` and `Into<Vec<u8>>`
 - **Thread safe:** a loaded `Template` is `Send` and `Sync`, so one `Arc<Template>` can render on several threads
 - **Streaming output:** `Template::render_to_writer` writes the package to any `Write + Seek` sink, and `render` returns the bytes
+- **Compiler style errors:** `diagnose` and `Template::diagnostic` point a caret at the paragraph that failed, with a help line
 
 ## Planned Features
 
@@ -226,6 +227,32 @@ let template = Template::from_path("template.docx")?
             .preserve_whitespace(false)
     );
 ```
+
+### Error Diagnostics
+
+An error can be printed as a compiler style message with a caret under the template text that caused it:
+
+```rust
+use docx_templater::{Template, diagnose};
+
+let bytes = std::fs::read("broken.docx")?;
+
+if let Err(error) = Template::from_bytes(bytes.clone()) {
+    eprintln!("{}", diagnose(&bytes, &error));
+}
+```
+
+```
+error: unclosed block in word/document.xml at 6..29
+  --> word/document.xml:2:1
+  |
+2 | {% for item in items %}
+  | ^^^^^^^^^^^^^^^^^^^^^^^ this block is never closed
+  |
+  = help: add the matching closing tag before the enclosing block ends
+```
+
+A template that loaded but failed to render is diagnosed with `Template::diagnostic`, which adds a help line naming the next step, such as the path that the context is missing.
 
 ## How It Works
 

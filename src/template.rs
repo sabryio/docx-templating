@@ -3,11 +3,13 @@
 use crate::Result;
 use crate::adapters::docx::{parse_part, serialize};
 use crate::context::IntoContext;
+use crate::diagnostic::{Diagnostic, View};
 use crate::docx::parts::DOCUMENT;
 use crate::domain::binding::{BoundTemplate, bind};
 use crate::domain::document::Document;
 use crate::domain::engine::{RenderError, evaluate};
 use crate::domain::plan::apply;
+use crate::error::Error;
 use crate::options::TemplateOptions;
 use crate::package::{PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter};
 use crate::rendered::RenderedDocument;
@@ -176,6 +178,40 @@ impl<S: PackageSource> Template<S> {
     pub fn with_options(mut self, options: TemplateOptions) -> Self {
         self.options = options;
         self
+    }
+
+    /// Build a compiler style diagnostic for an error from this template.
+    ///
+    /// Use it for the errors [`Template::render`] returns. The diagnostic
+    /// shows the message, the part, and a help line naming the next step.
+    ///
+    /// Errors raised while loading have no template to point at, because
+    /// loading stopped. Use [`diagnose`](crate::diagnose) with the original
+    /// package bytes for those.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use docx_templater::Template;
+    /// # fn example() -> docx_templater::Result<()> {
+    /// let template = Template::from_path("template.docx")?;
+    ///
+    /// if let Err(error) = template.render(serde_json::json!({})) {
+    ///     eprintln!("{}", template.diagnostic(&error));
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self, error: &Error) -> Diagnostic {
+        let paragraphs: Vec<_> = self
+            .bound
+            .paragraphs()
+            .iter()
+            .map(|paragraph| paragraph.text_start..paragraph.text_end)
+            .collect();
+        let view = View::new(self.bound.part(), self.bound.text(), &paragraphs);
+        Diagnostic::with_view(error, &view)
     }
 
     /// Render the template with the given context.

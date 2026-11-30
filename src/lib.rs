@@ -110,12 +110,14 @@ mod syntax;
 
 // Public API surface
 mod context;
+mod diagnostic;
 mod options;
 mod rendered;
 mod template;
 
 // Public re-exports
 pub use context::{Context, ContextError, IntoContext};
+pub use diagnostic::{Diagnostic, diagnose};
 pub use domain::binding::BindingError;
 pub use domain::engine::RenderError;
 pub use domain::plan::PlanError;

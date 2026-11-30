@@ -457,6 +457,21 @@ pub(crate) fn bind(document: &Document, part: &str) -> Result<BoundTemplate, Bin
     })
 }
 
+/// The concatenated text of a part and one range per paragraph.
+///
+/// Diagnostics use this to turn a span from a [`BindingError`] into a line, and
+/// it walks the tree exactly as [`bind`] does, so the offsets always line up.
+pub(crate) fn text_view(document: &Document, part: &str) -> (String, Vec<Range<usize>>) {
+    let mut collector = Collector::new(part);
+    collector.walk(document.root(), &mut Vec::new(), None);
+    let ranges = collector
+        .paragraphs
+        .iter()
+        .map(|paragraph| paragraph.text_start..paragraph.text_end)
+        .collect();
+    (collector.text, ranges)
+}
+
 /// What a paragraph turned out to be.
 enum ParagraphClass {
     /// A structural tag that must be matched with its pair.

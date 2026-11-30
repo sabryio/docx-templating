@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ **`RenderedDocument` implements `AsRef<[u8]>` and `From<RenderedDocument> for Vec<u8>`**, so it can be handed to anything that takes bytes.
 - ✅ **`Error::is_missing_value`** tells a missing field apart from a malformed template, which pairs with `MissingValuePolicy::Error`.
 - ✅ `Template::with_options` and the `TemplateOptions` builders are `#[must_use]`.
+- ✅ **`Diagnostic` shows errors like a compiler.** `diagnose(bytes, &error)` places a caret under the paragraph that failed when loading failed, and `Template::diagnostic(&error)` does the same for render errors with a help line naming the next step. Line numbers count paragraphs, so the snippet matches what a person sees in the document. `Diagnostic` exposes `message`, `part`, `line`, `column` and `help` for callers that log structured fields.
 - ✅ **`Template::render_to_writer` writes the package to any `Write + Seek` destination**, so a caller can render straight into a file or socket. `Template::render` now delegates to it and keeps the in memory `RenderedDocument` for callers that want bytes.
 - ✅ **`Template` is `Send` and `Sync`.** A loaded template is immutable, so one `Arc<Template>` can render on several threads at once. `tests/thread_safety.rs` pins the bounds for `Template`, `Context`, `RenderedDocument`, `TemplateOptions` and `Error`, and renders one shared template on four threads.
 - **Tests:** `tests/public_api.rs` pins each shape, and the crate docs show both a JSON context and a borrowed struct.
