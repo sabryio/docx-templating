@@ -45,6 +45,7 @@ Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; e
 - **One shot rendering:** `docx_templater::render("template.docx", &data)` loads and renders in a single call
 - **Byte in, byte out:** `Template::from_bytes` accepts a slice or a `Vec`, and `RenderedDocument` implements `AsRef<[u8]>` and `Into<Vec<u8>>`
 - **Thread safe:** a loaded `Template` is `Send` and `Sync`, so one `Arc<Template>` can render on several threads
+- **Streaming output:** `Template::render_to_writer` writes the package to any `Write + Seek` sink, and `render` returns the bytes
 
 ## Planned Features
 

@@ -89,6 +89,23 @@ fn rendered_document_is_usable_wherever_bytes_are() {
 }
 
 #[test]
+fn render_to_writer_writes_the_same_package() {
+    let template = simple_template();
+    let expected = template
+        .render(json!({ "name": "Ada" }))
+        .expect("render must succeed");
+
+    let mut output = std::io::Cursor::new(Vec::new());
+    template
+        .render_to_writer(json!({ "name": "Ada" }), &mut output)
+        .expect("render must succeed");
+
+    let bytes = output.into_inner();
+    assert!(bytes.starts_with(b"PK"), "output is not a ZIP archive");
+    assert_eq!(bytes, expected.as_bytes());
+}
+
+#[test]
 fn the_free_render_function_loads_and_renders_in_one_call() {
     let rendered = docx_templater::render(
         "tests/fixtures/inline/simple.docx",

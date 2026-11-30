@@ -210,6 +210,42 @@ impl<S: PackageSource> Template<S> {
     /// # }
     /// ```
     pub fn render(&self, context: impl IntoContext) -> Result<RenderedDocument> {
+        let mut output = Vec::new();
+        self.render_to_writer(context, std::io::Cursor::new(&mut output))?;
+        Ok(RenderedDocument::new(output))
+    }
+
+    /// Render the template into an existing writer.
+    ///
+    /// This is [`Template::render`] without the intermediate `Vec<u8>`: the
+    /// package is written straight to `writer`. Use it for a file, a socket, or
+    /// any other `Write + Seek` destination.
+    ///
+    /// The rendered XML is still built in memory, because the plan is applied
+    /// to a copy of the parsed tree. What this method avoids is holding the
+    /// finished ZIP in memory as well.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Template::render`], plus any error the
+    /// writer raises.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use docx_templater::Template;
+    /// # fn example() -> docx_templater::Result<()> {
+    /// let template = Template::from_path("template.docx")?;
+    /// let file = std::fs::File::create("output.docx")?;
+    /// template.render_to_writer(serde_json::json!({ "name": "Ada" }), file)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn render_to_writer(
+        &self,
+        context: impl IntoContext,
+        writer: impl std::io::Write + std::io::Seek,
+    ) -> Result<()> {
         let context = context.into_context()?;
 
         // Evaluate the bound template into a resolved plan.
@@ -226,26 +262,20 @@ impl<S: PackageSource> Template<S> {
         );
         let modified_xml = serialize(&rendered_document);
 
-        // Create output package
-        let mut output_bytes = Vec::new();
-        {
-            let cursor = std::io::Cursor::new(&mut output_bytes);
-            let mut writer = ZipPackageWriter::new(cursor);
+        let mut package = ZipPackageWriter::new(writer);
 
-            // Write modified document.xml
-            writer.write_part(DOCUMENT, &modified_xml)?;
+        // Write modified document.xml
+        package.write_part(DOCUMENT, &modified_xml)?;
 
-            // Copy all other parts verbatim
-            for part_name in self.source.part_names()? {
-                if part_name != DOCUMENT {
-                    writer.copy_part(&self.source, &part_name)?;
-                }
+        // Copy all other parts verbatim
+        for part_name in self.source.part_names()? {
+            if part_name != DOCUMENT {
+                package.copy_part(&self.source, &part_name)?;
             }
-
-            writer.finish()?;
         }
 
-        Ok(RenderedDocument::new(output_bytes))
+        package.finish()?;
+        Ok(())
     }
 }
 
