@@ -62,31 +62,33 @@ This specification describes the complete functional and technical requirements 
 
 ### 1.4 High-Level Architecture
 
-Four-layer separation of concerns:
+The crate is a pipeline with a pure core and two adapters around it:
 
 ```
-┌─────────────────────────────────────────┐
-│ Public API Layer                        │
-│ (Template, Context, RenderedDocument)   │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────▼──────────────────────────┐
-│ Templating Layer                        │
-│ (Parser, AST, Expression evaluator)     │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────▼──────────────────────────┐
-│ DOCX/XML Layer                          │
-│ (XML normalization, rewriting, escape)  │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────▼──────────────────────────┐
-│ Package Layer                           │
-│ (ZIP/OPC reading, validation, writing)  │
-└─────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│ Public API                                   │
+│ Template, Context, IntoContext,              │
+│ RenderedDocument, TemplateOptions, Error     │
+└───────────────────┬──────────────────────────┘
+                    │
+┌───────────────────▼──────────────────────────┐
+│ Adapters                                     │
+│ docx: parse and serialize WordprocessingML   │
+│ package: read and write the DOCX ZIP package │
+└───────────────────┬──────────────────────────┘
+                    │
+┌───────────────────▼──────────────────────────┐
+│ Domain (pure, no IO)                         │
+│ document tree, binding, placement,           │
+│ resolved plan, evaluator                     │
+└──────────────────────────────────────────────┘
 ```
 
-**Design Principle:** Each layer is independently testable and does not leak abstractions to layers above it.
+**Design Principle:** The domain is the innermost layer and depends on nothing
+outside `std`. The adapters depend on the domain and are the only place that
+knows DOCX is XML inside a ZIP. The public API depends on both.
+`tests/architecture.rs` enforces the boundary: nothing under `src/domain` may
+reference `quick_xml`, `zip`, the filesystem, IO, or the adapters.
 
 ---
 
@@ -112,9 +114,9 @@ Four-layer separation of concerns:
 **Error Cases:**
 
 - File does not exist → `Io` error
-- File is not a valid ZIP archive → `Package::MalformedArchive`
-- Required DOCX parts are missing → `Package::MissingRequiredPart`
-- Template syntax is invalid → `Syntax` error with span information
+- File is not a valid ZIP archive → `PackageError::MalformedArchive`
+- Required DOCX parts are missing → `PackageError::MissingRequiredPart`
+- Template syntax is invalid → `Placement(BindingError::Syntax)` with the part name and a span
 
 ---
 
@@ -226,7 +228,7 @@ Four-layer separation of concerns:
 - When rendered with policy `KeepPlaceholder`
 - Then the placeholder text remains unchanged
 - When rendered with policy `Fail`
-- Then a `Render::MissingValue` error is returned
+- Then a `RenderError::MissingValue` error is returned
 
 ---
 
@@ -530,10 +532,10 @@ Variable placeholders MUST use double curly braces: `{{expression}}`. Single bra
 Block tags (if, for, else, endif, endfor) MUST use `{%` and `%}` delimiters.
 
 **BR-003: Balanced Delimiters**  
-All opening delimiters (`{{`, `{%`) MUST have matching closing delimiters (`}}`, `%}`). Unclosed delimiters produce `Syntax::UnclosedPlaceholder` or `Syntax::UnclosedBlock` errors.
+All opening delimiters (`{{`, `{%`) MUST have matching closing delimiters (`}}`, `%}`). Unclosed delimiters produce a `BindingError::Syntax` error that names the part and the span.
 
 **BR-004: Block Nesting**  
-Block tags MUST be properly nested. `{% if %}` MUST close with `{% endif %}` before any outer block closes. Mismatched terminators produce `Syntax::UnexpectedBlockTerminator`.
+Block tags MUST be properly nested. `{% if %}` MUST close with `{% endif %}` before any outer block closes. Mismatched terminators produce a `BindingError::Syntax` error.
 
 **BR-005: Else Placement**  
 `{% else %}` tags MUST appear only inside `{% if %}` blocks, after the if condition and before `{% endif %}`. Orphaned else tags produce syntax errors.
@@ -556,10 +558,10 @@ When a path segment does not exist, behavior depends on `MissingValuePolicy`:
 
 - `Empty`: Replace with empty string
 - `KeepPlaceholder`: Leave original placeholder text
-- `Fail`: Return `Render::MissingValue` error
+- `Fail`: Return `RenderError::MissingValue` error
 
 **BR-014: Type Mismatch Errors**  
-Attempting to access a field on a non-object value produces `Render::TypeMismatch` with expected vs. actual types.
+Attempting to access a field on a non-object value produces `RenderError::TypeMismatch` with expected vs. actual types.
 
 ---
 
@@ -611,7 +613,7 @@ When inserted text contains leading or trailing whitespace, the XML attribute `x
 ### 3.5 Loop Rules
 
 **BR-040: Iterable Types**  
-Loops MUST operate on array values. Attempting to loop over non-array values produces `Render::ExpectedIterable` error.
+Loops MUST operate on array values. Attempting to loop over non-array values produces `RenderError::ExpectedIterable` error.
 
 **BR-041: Empty Array Handling**  
 When looping over an empty array, the template paragraph/row MUST be removed entirely. No empty placeholder should remain.
@@ -633,10 +635,10 @@ Every DOCX template MUST contain these required parts:
 - `_rels/.rels`
 - `word/document.xml`
 
-Missing required parts produce `Package::MissingRequiredPart` error.
+Missing required parts produce `PackageError::MissingRequiredPart` error.
 
 **BR-051: Path Traversal Protection**  
-ZIP entries with path traversal sequences (`../`, absolute paths) MUST be rejected with `Package::UnsupportedEntry` error.
+ZIP entries with path traversal sequences (`../`, absolute paths) MUST be rejected with `PackageError::UnsupportedEntry` error.
 
 **BR-052: Block Placement Constraints**  
 Conditional and loop blocks MUST align with valid DOCX structural boundaries:
@@ -645,7 +647,7 @@ Conditional and loop blocks MUST align with valid DOCX structural boundaries:
 - Complete paragraph(s)
 - Complete table row(s)
 
-Blocks that cross unsupported boundaries produce `Render::UnsupportedBlockPlacement` error.
+Blocks that cross unsupported boundaries produce `RenderError::UnsupportedBlockPlacement` error.
 
 **BR-053: XML Well-Formedness**  
 Generated DOCX XML MUST remain well-formed after rendering. Malformed output is a bug, not a user error.
@@ -656,54 +658,83 @@ Generated DOCX XML MUST remain well-formed after rendering. Malformed output is 
 
 ### 4.1 Layer Responsibilities
 
-#### Package Layer
+#### Public API
 
-**Responsibility:** ZIP/OPC archive handling  
-**Modules:** `package/`
+**Responsibility:** the surface a caller uses  
+**Modules:** `template`, `context`, `options`, `rendered`, `error`
 
 **Capabilities:**
 
-- Read DOCX files as ZIP archives
-- Validate required DOCX parts exist
-- Reject path traversal and malicious entries
-- Write modified DOCX files
-- Copy unchanged parts efficiently
-- Support in-memory and file-based sources
+- Load a template from a path, a reader, bytes, or any `PackageSource`
+- Accept a `Context`, a `serde_json::Value`, or any borrowed `serde::Serialize` value
+- Render a resolved plan into a new DOCX package
+- Report structured errors that name the failing part
 
 **Key Types:**
 
-- `PackageSource` trait - abstracts template source
-- `PackageWriter` trait - abstracts output destination
-- `ZipPackageSource` - file/stream-based implementation
-- `InMemoryPackageSource` - testing implementation
+- `Template<S = ZipPackageSource>` - a loaded template, rendered many times
+- `Context` - the data a template is rendered against
+- `IntoContext` - the conversion `Template::render` and the free `render` use
+- `RenderedDocument` - the rendered package bytes
+- `TemplateOptions` - policies for rendering
+- `Error` - the top-level error enum
 
 ---
 
-#### DOCX/XML Layer
+#### Adapters
 
-**Responsibility:** Word-specific XML processing  
-**Modules:** `docx/`, `xml/`
+**Responsibility:** translate between DOCX bytes and the domain model  
+**Modules:** `adapters::docx`, `adapters::package`, `package/`, `docx/`
 
 **Capabilities:**
 
-- Identify renderable DOCX parts (document, headers, footers)
-- Build logical text from fragmented XML runs
-- Map logical text offsets to XML nodes
-- Rewrite XML while preserving unknown elements
-- Escape text for XML safety
-- Normalize whitespace
+- Parse a WordprocessingML part into the lossless document tree
+- Serialize the tree back, preserving untouched markup byte for byte
+- Read and write the ZIP/OPC package
+- Validate required parts and reject unsafe entry names
 
-**Key Concepts:**
+**Key Types:**
 
-- **TextPlane:** Logical text extracted from split `<w:t>` nodes
-- **TextFragment:** Mapping from text range to XML node IDs
-- **XmlRewriter:** Event-based XML mutation
+- `Document` - one parsed part: prolog, root and epilogue
+- `Element`, `Node`, `TextNode` - the typed tree
+- `PackageSource`, `PackageWriter` - package traits
+- `ZipPackageSource`, `ZipPackageWriter`, `InMemoryPackageSource`
 
-**Challenge Addressed:** Microsoft Word frequently splits visible text like `{{user.name}}` across multiple XML runs. The TextPlane abstraction stitches fragments into logical text for parsing, then maps replacements back to the correct XML nodes.
+**Note:** `adapters::docx` and `adapters::package` are crate private. The
+package traits and the part name helpers stay public because callers implement
+and use them.
 
 ---
 
-#### Syntax/Parsing Layer
+#### Domain
+
+**Responsibility:** the document and template model, with no IO  
+**Modules:** `domain::document`, `domain::template`, `domain::binding`, `domain::placement`, `domain::plan`, `domain::engine`
+
+**Capabilities:**
+
+- Hold a lossless tree where unknown elements pass through untouched
+- Project runs into logical text so a placeholder split across runs is seen whole
+- Bind template tags to positions in that text
+- Classify whether a block aligns with a paragraph, a row, or an inline range
+- Evaluate the bound template against a context into a resolved plan
+- Apply the plan to a copy of the tree
+
+**Key Types:**
+
+- `Document`, `Element`, `Role` - the tree
+- `BoundTemplate`, `BoundParagraph`, `Block` - template positions
+- `Plan`, `Edit` - the resolved edits
+- `BindingError`, `PlanError`, `RenderError` - domain errors
+
+**Design Decision:** Evaluation produces a resolved plan, and every loop
+iteration carries its own nested plan. The renderer only applies edits. This
+keeps evaluation testable without XML and keeps DOCX structure knowledge out of
+the evaluator.
+
+---
+
+#### Template Syntax Parser
 
 **Responsibility:** Template language processing  
 **Modules:** `syntax/`
@@ -711,7 +742,7 @@ Generated DOCX XML MUST remain well-formed after rendering. Malformed output is 
 **Capabilities:**
 
 - Tokenize template syntax
-- Parse tokens into AST
+- Parse tokens into an AST
 - Validate block structure (matching tags, nesting)
 - Report syntax errors with precise spans
 - No dependency on DOCX concepts (testable with plain strings)
@@ -720,101 +751,57 @@ Generated DOCX XML MUST remain well-formed after rendering. Malformed output is 
 
 - `Node` enum - AST node (Text, Variable, If, For, Comment)
 - `Expression` enum - Path or Not(Path)
-- `Span` - source location (part name, start, end)
+- `Span` - source location inside one part
+- `SyntaxError` - parse failure with a span and a message
 
----
-
-#### Engine/Evaluation Layer
-
-**Responsibility:** Template execution  
-**Modules:** `engine/`
-
-**Capabilities:**
-
-- Resolve paths in context (dot notation, array indexing)
-- Evaluate truthiness for conditionals
-- Manage loop scopes (variable shadowing)
-- Apply missing value policies
-- Build render plans (not direct XML mutation)
-
-**Key Types:**
-
-- `Context` - wraps `serde_json::Value`, provides path resolution
-- `ScopeStack` - manages nested loop scopes
-- `RenderPlan` - describes edits to apply (not implementation)
-
-**Design Decision:** The engine produces an explicit plan rather than directly mutating XML. This separates evaluation logic from DOCX structure knowledge, improving testability and debuggability.
-
----
-
-#### Render Layer
-
-**Responsibility:** Apply plans to DOCX XML  
-**Modules:** `render/`
-
-**Capabilities:**
-
-- Execute render plans against XML
-- Duplicate paragraphs for loops
-- Duplicate table rows for loops
-- Remove blocks for false conditionals
-- Preserve DOCX structure validity
-- Insert XML-escaped text
-
-**Key Challenges:**
-
-- Paragraph-level duplication must preserve formatting
-- Table-row duplication must maintain cell count
-- Block removal must not leave artifacts
-- Generated XML must remain well-formed
+**Note:** `syntax` is crate private. The binding layer calls it and turns a
+`SyntaxError` into `BindingError::Syntax`, which carries the part name.
 
 ---
 
 ### 4.2 Data Flow
 
 ```
-1. Load DOCX
-   ├─ Read ZIP archive (Package Layer)
-   ├─ Validate required parts exist (DOCX Layer)
-   └─ Extract word/document.xml, headers, etc.
+1. Load
+   ├─ Read the ZIP archive (package adapter)
+   ├─ Validate required parts exist (docx validation)
+   └─ Read word/document.xml
 
-2. Parse Template
-   ├─ Build TextPlanes from XML (XML Layer)
-   ├─ Tokenize logical text (Syntax Layer)
-   ├─ Parse into AST (Syntax Layer)
-   └─ Validate block structure (Syntax Layer)
+2. Bind
+   ├─ Parse the part into the lossless tree (docx adapter)
+   ├─ Project runs into logical text (domain)
+   └─ Bind tags to positions, reject unsupported placements (domain)
 
 3. Render
-   ├─ Evaluate AST against Context (Engine Layer)
-   ├─ Resolve paths, check truthiness (Engine Layer)
-   ├─ Build RenderPlan (Engine Layer)
-   ├─ Apply plan to XML (Render Layer)
-   └─ Escape all inserted text (Render Layer)
+   ├─ Evaluate the bound template against the context (domain engine)
+   ├─ Produce a resolved plan with a nested plan per loop iteration (domain)
+   ├─ Apply the plan to a copy of the tree (domain plan)
+   └─ Serialize the rendered part (docx adapter)
 
-4. Write Output
-   ├─ Rewrite modified parts (XML Layer)
-   ├─ Copy unchanged parts (Package Layer)
-   └─ Generate ZIP archive (Package Layer)
+4. Write
+   ├─ Write the rendered part (package adapter)
+   └─ Copy every other part verbatim (package adapter)
 ```
 
 ---
 
 ### 4.3 Module Dependency Rules
 
-**Allowed Dependencies (top to bottom):**
+**Allowed Dependencies:**
 
-- Public API → Templating Layer
-- Templating Layer → DOCX/XML Layer
-- DOCX/XML Layer → Package Layer
-- Any layer → Error types
+- Public API → Domain and Adapters
+- Adapters → Domain
+- Domain → `std` and the template syntax parser
 
 **Forbidden Dependencies:**
 
-- Package Layer MUST NOT depend on Syntax Layer
-- Syntax Layer MUST NOT depend on XML Layer
-- XML Layer MUST NOT depend on Engine Layer
+- Domain MUST NOT depend on `quick_xml`, `zip`, the filesystem, IO, or the adapters
+- Adapters MUST NOT depend on the public API
+- The syntax parser MUST NOT depend on DOCX concepts
 
-**Rationale:** Unidirectional dependencies keep modules independently testable and prevent circular dependencies.
+**Rationale:** the domain is testable with plain data, and the adapter boundary
+is the only place that knows DOCX is XML inside a ZIP. `tests/architecture.rs`
+enforces the first two rules on every test run.
 
 ---
 
@@ -827,7 +814,8 @@ pub enum Error {
     Io(std::io::Error),
     Package(PackageError),
     Xml(XmlError),
-    Syntax(SyntaxError),
+    Placement(BindingError),
+    Plan(PlanError),
     Render(RenderError),
     Context(ContextError),
 }
@@ -836,8 +824,10 @@ pub enum Error {
 **Error Propagation:**
 
 - Low-level modules return specific error types
-- `From` implementations convert to top-level `Error`
+- `From` implementations convert to the top-level `Error`
 - All public API returns `Result<T, Error>`
+- `Error::is_missing_value()` tells a missing field apart from a malformed
+  template
 
 **Error Quality Requirements:**
 
@@ -852,9 +842,11 @@ pub enum Error {
 
 **Single Responsibility:**
 
+- `domain::document` changes only for the tree model
+- `domain::engine` changes only for evaluation
+- `domain::plan` changes only for plan construction and application
+- `adapters::docx` changes only for WordprocessingML parsing and serialization
 - `package/` changes only for ZIP handling
-- `syntax/` changes only for grammar
-- `render/` changes only for DOCX mutation
 - Each module has one reason to change
 
 **Open/Closed:**
@@ -874,8 +866,9 @@ pub enum Error {
 
 **Dependency Inversion:**
 
-- High-level `Template` depends on `PackageSource` trait
-- Not on concrete `ZipPackageSource`
+- High-level `Template` depends on the `PackageSource` trait
+- Not on the concrete `ZipPackageSource`
+- The domain depends on its own types, not on XML or ZIP
 - Enables testing with mock implementations
 
 ---
@@ -909,13 +902,13 @@ pub enum Error {
 - Path resolution against JSON values
 - Truthiness rules
 - XML escaping
-- TextPlane construction
-- Scope stack behavior
+- Text projection across split runs
+- Loop scope behavior
 
 **Integration Tests:**
 
 - Parser + Context together
-- XML TextPlane + Renderer
+- Document tree + plan application
 - Package + Rendering
 
 **Fixture Tests:**
@@ -1300,7 +1293,7 @@ Render error in word/document.xml:
 
 - Validate all entry names before extraction
 - Check decompressed size against limit
-- Return `Package::UnsupportedEntry` for violations
+- Return `PackageError::UnsupportedEntry` for violations
 
 ---
 
@@ -1592,8 +1585,8 @@ If future performance optimization requires unsafe:
 
 **Deliverables:**
 
-- `TextPlane` construction
-- Fragment-to-node mapping
+- Text projection across split runs
+- Text span to node mapping
 - XML escaping
 - Basic text replacement (no template syntax yet)
 
@@ -1601,7 +1594,7 @@ If future performance optimization requires unsafe:
 
 **Exit Criteria:**
 
-- Build text plane from XML
+- Build logical text from XML
 - Replace text spanning multiple nodes
 - Preserve formatting and whitespace
 - XML output remains well-formed
@@ -1941,7 +1934,7 @@ Phase 2 (XML) ← Foundation for rendering
 **1. Split Placeholders**
 
 - **Risk:** Word splits text unpredictably
-- **Mitigation:** Extensive fixture testing, TextPlane abstraction, golden tests
+- **Mitigation:** Extensive fixture testing, logical text projection, golden tests
 
 **2. Invalid DOCX Generation**
 

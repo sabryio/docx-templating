@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ `Template::with_options` and the `TemplateOptions` builders are `#[must_use]`.
 - **Tests:** `tests/public_api.rs` pins each shape, and the crate docs show both a JSON context and a borrowed struct.
 
+### Docs — Reconcile with the current pipeline
+
+- ✅ `SPECIFICATION.md` now describes the pure domain, the adapters and the public API, the current error enum (`Placement`, `Plan`, `Render`), and the current data flow. References to the removed `TextPlane`, `XmlRewriter`, `render/`, `xml/` and `engine/` are gone.
+- ✅ `README.md` replaces the old phase history with how a render works today, and lists the module tree as it exists.
+- ✅ `tests/architecture.rs` asserts the internal modules that actually exist (`domain`, `adapters`, `api`, `syntax`) instead of three deleted ones.
+
 ### Changed — Document model pipeline
 
 - ✅ **One pipeline replaces the legacy renderer.** `Template::from_source` calls `parse_part` to build a lossless document tree, `bind` to attach the template syntax, `evaluate` to produce a resolved plan tree, `apply` to mutate a copy of the tree, and `serialize` to write the part. `src/xml/text_plane.rs`, `src/xml/paragraph_splitter.rs`, `src/xml/rewriter.rs`, `src/render/*` and the legacy `src/engine/*` are deleted.

@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## Status: Under Active Development
 
-**Current Version:** 0.8.0 (Phase 10 complete — Hardening and Performance)
+**Current Version:** 0.8.0 (Phases 0 to 8 and 10 complete)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -12,15 +12,18 @@ This library is in early development. The API is not yet stable and features are
 
 - ✅ **Phase 0:** Engineering Baseline
 - ✅ **Phase 1:** Package Foundation (ZIP/OPC handling)
-- ✅ **Phase 2:** XML Text Normalization
+- ✅ **Phase 2:** Text Projection (placeholders split across runs)
 - ✅ **Phase 3:** Template Syntax Parser
 - ✅ **Phase 4:** Context and Data Lookup
 - ✅ **Phase 5:** Inline Variable Replacement
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
 - ✅ **Phase 8:** Table Loops and Nested Blocks
-- ✅ **Phase 10 (hardening):** Decompression-bomb guard, panic-free library code, parser hardening, enriched error context, raw-copy optimization, `LineBreakPolicy`, `preserve_whitespace`, proptest coverage
-- ⬜ **Phase 9:** Multi-Part Support (headers, footers, footnotes)
+- ✅ **Phase 10:** Hardening and Performance
+- ✅ **Pipeline rewrite:** lossless document tree, resolved plan tree, pure domain
+- ⬜ **Phase 9:** Headers, Footers, Footnotes and Endnotes
+
+Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; every other part is copied through unchanged.
 
 ## Features
 
@@ -38,7 +41,9 @@ This library is in early development. The API is not yet stable and features are
 - **Actionable error context:** `RenderError` variants include the DOCX part name (e.g. `word/document.xml`) so errors pinpoint exactly where template evaluation failed
 - **Raw-copy passthrough:** unchanged ZIP parts are copied verbatim without decompress/recompress when the source exposes its raw archive bytes — transparent to all callers
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
-- **Flexible context:** Accepts any `serde::Serialize` type or `serde_json::Value`
+- **Flexible context:** `render` accepts a `Context`, a `serde_json::Value`, or a borrowed `serde::Serialize` value, so a caller can pass their own struct
+- **One shot rendering:** `docx_templater::render("template.docx", &data)` loads and renders in a single call
+- **Byte in, byte out:** `Template::from_bytes` accepts a slice or a `Vec`, and `RenderedDocument` implements `AsRef<[u8]>` and `Into<Vec<u8>>`
 
 ## Planned Features
 
@@ -220,177 +225,76 @@ let template = Template::from_path("template.docx")?
     );
 ```
 
-## What's Built
+## How It Works
 
-### Phase 1 — Package Foundation
+A render runs four steps:
 
-- Load `.docx` files from path, reader, or bytes via `ZipPackageSource`
-- Write `.docx` files to path, writer, or bytes via `ZipPackageWriter`
-- In-memory package source (`InMemoryPackageSource`) for testing
-- DOCX structural validation (required parts: `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`)
-- Path traversal protection on all ZIP entry names
+1. **Load** - read the ZIP package, validate the required parts, and read `word/document.xml`.
+2. **Bind** - parse the part into a lossless tree, project runs into logical text, and bind template tags to positions. Unsupported placements fail here with `BindingError`.
+3. **Evaluate** - resolve every tag against the context into a plan. Each loop iteration carries its own nested plan, already evaluated.
+4. **Apply and write** - apply the plan to a copy of the tree, serialize the part, and write the package. Every other part is copied verbatim.
 
-### Phase 2 — XML Text Normalization
+### Capabilities
 
-- `TextPlane`: reconstructs logical text from fragmented `<w:t>` nodes
-- Handles split placeholders — `{{user.` and `name}}` across separate runs stitched into `{{user.name}}`
-- `XmlNodeId` mapping: character offsets back to source XML nodes
-- `apply_replacements()`: event-replay rewriter that substitutes text in `<w:t>` nodes while preserving all surrounding XML and formatting
-- `xml:space="preserve"` applied automatically for leading/trailing whitespace
-- Full XML escaping on all user-supplied text
-
-### Phase 3 — Template Syntax Parser
-
-- AST types: `Node` (Text, Variable, If, For, Comment), `Expression` (Path, Not)
-- winnow-based single-pass parser with `LocatingSlice` for correct source spans
-- Variable paths: `{{name}}`, `{{user.name}}`, `{{items.0}}`, `{{.}}`
-- Conditional blocks with optional `{% else %}`; `not` expression support
-- Loop blocks: `{% for item in items %}...{% endfor %}`
-- Comment nodes: `{# comment #}`
-- Nested blocks, syntax errors with spans, insta snapshot tests
-
-### Phase 4 — Context and Data Lookup
-
-- `Context` wraps `serde_json::Value`; accepts `from_json()` or `from_serialize()`
-- Path resolution through dot-notation and array-index segments
-- Truthiness per spec: falsy values are `null`, `false`, `0`, `""`, `[]`, `{}`
-- `TemplateOptions` with configurable `MissingValuePolicy`
-
-### Phase 5 — Inline Variable Replacement (MVP)
-
-- `Template<S: PackageSource>` with `from_path()`, `from_reader()`, `from_bytes()`
-- Parse-once at load time; AST validated before first render
-- `template.render(context)` → `RenderedDocument`
-- `RenderedDocument::write_to_file()`, `as_bytes()`, `into_bytes()`
-- Offset-based `RenderPlan` keeps the engine layer independent of XML details
-
-### Phase 6 — Conditionals and Multi-Paragraph Conditionals
-
-- `{% if %}...{% endif %}` evaluation with truthiness checking
-- `{% else %}` branches; `not` expressions; nested conditionals
-- Variables inside conditionals evaluated correctly
-- **Multi-paragraph**: tag paragraphs on their own `<w:p>` elements are deleted entirely — no blank lines
-- `ParagraphBoundary` metadata on `TextPlane`; `paragraphs_in_range()` query
-- `RenderOperation::ParagraphRemoval`: streaming XML pass deletes `<w:p>` by index with nested-depth tracking
-- Unified offset adjustment: paragraph and block removals combined before variable offset recalculation
-
-### Phase 7 — Paragraph Loops
-
-- `{% for item in items %}...{% endfor %}` iteration over paragraph-level body paragraphs
-- Object arrays: `{{item.field}}` resolves in per-iteration scope
-- Primitive arrays: `{{.}}` resolves to the current element
-- Empty / missing / null array: all loop paragraphs removed, no error
-- Non-array value: returns `RenderError::ExpectedIterable`
-- Multiple variables in the same body paragraph work correctly
-- Surrounding paragraphs (header / footer) preserved in document order
-- `EvalScope`: per-iteration scope that checks the loop item name before the outer context; `PathSegment::Current` resolves directly to the loop value
-- `shift_ast_spans()`: normalises body AST spans to fragment-relative offsets
-- `RenderOperation::LoopExpansion`: expands before the existing conditional/substitution pipeline
-- `extract_paragraphs_xml()` / `insert_paragraphs()`: streaming XML primitives for body cloning
-- Bug fixed in `inline.rs`: multiple replacements targeting the same `<w:t>` node now applied correctly (reverse-offset order against original text)
-
-### Phase 8 — Table-Row Loops and Nested Blocks
-
-- `{% for %}...{% endfor %}` inside a `<w:tr>` duplicates the row once per array element
-- **Multi-row range**: tag rows + body rows + endfor row; body rows cloned, tag rows removed
-- **Same-row case**: all markers inside one row; whole row cloned, tag text stripped per copy
-- **Conditional rows**: `{% if %}` aligned with complete rows emits `RowRemoval`; row deleted when false
-- **Nested blocks**: `{% if %}` inside loop body cells, paragraph loops inside table cells
-- `RowBoundary` on `TextPlane`; `rows_in_range()` query mirrors `paragraphs_in_range()` at row level
-- `RenderOperation::TableRowLoopExpansion` and `RowRemoval` — sibling variants to the paragraph-level operations
-- `extract_rows_xml()` / `remove_rows()` / `insert_rows()`: streaming XML primitives for row manipulation
-- `apply_table_row_loop_expansions()` in `loop_renderer.rs`: per-iteration row fragment rendering
-- `render_part` Step 0 runs paragraph expansion then row expansion; Step 1 handles row removals before paragraph removals
-
-### Phase 10 Hardening — LineBreakPolicy, preserve_whitespace, Decompression Limit, and Panic-Free Code
-
-- **`LineBreakPolicy`** — controls how `\n` / `\r\n` in a resolved variable value is rendered:
-  - `InsertWordBreak` (default): emits `<w:br w:type="textWrapping"/>` between segments within the same paragraph
-  - `SplitParagraph`: replaces the containing `<w:p>` with N separate paragraphs, each inheriting `<w:pPr>` and `<w:rPr>` from the original
-- **`preserve_whitespace: bool`** (default `true`) — when `true`, `xml:space="preserve"` is added automatically to replacement `<w:t>` elements with leading or trailing whitespace; set to `false` to suppress the attribute and let Word normalise edge whitespace
-- `TemplateOptions::line_break_policy()` and `TemplateOptions::preserve_whitespace()` builder methods; both options publicly accessible via `TemplateOptions`
-- `paragraph_splitter.rs` — new module in `xml/`; `split_paragraph_at_newlines()` performs a single-pass scan to locate the target paragraph, capture its formatting bytes, and reconstruct N `<w:p>` elements
-- `rewriter.rs` extended: `emit_word_break_sequence()` handles the `InsertWordBreak` multi-segment path in-line during the existing event-replay rewriter pass
-- Bug fixed: `apply_one_expansion` previously used a fixed `iterations × body_paras` multiplier to compute the insert offset for template-paragraph removal — `SplitParagraph` can produce more paragraphs per iteration, so the multiplier was replaced with a real paragraph count from the rendered output
-- **Decompression-bomb protection:** `MAX_ENTRY_BYTES = 100 MiB` constant in `zip_source.rs`; `read_part` rejects any entry whose declared uncompressed size exceeds the limit before calling `read_to_end`; `PackageError::EntrySizeExceeded { name, size, limit }` carries all three values for actionable error messages
-- **Panic-free library code:** sole non-test `.unwrap()` in `render/inline.rs` replaced with `XmlError::NodeNotFound { node_id }` propagated via `?`; `XmlError::NodeNotFound` variant added to `src/xml/mod.rs`
-- **Parser hardening** in `src/syntax/parser.rs`:
-  - `digit1.map(|s| s.parse().unwrap())` → `dec_uint.map(PathSegment::Index)` — integer overflow now fails the parse cleanly; `dec_uint` from `winnow::ascii` is the idiomatic combinator for this
-  - `nth(1).unwrap()` → `nth(1).map_or(false, |c| c.is_alphanumeric() || c == '_')` — also fixes a latent bug where `._field` was misidentified as the current-item `.` accessor
-- **Enriched error context:** `RenderError::MissingValue`, `ExpectedIterable`, `TypeMismatch`, and `UnsupportedBlockPlacement` each gain a `part: Option<String>` field threaded through from `evaluate_to_plan`; error messages now include the DOCX part name when available (e.g. `missing value for placeholder 'name' in word/document.xml`)
-- **Raw-copy optimization:** `PackageSource::raw_archive_bytes()` default trait method returns `None`; `ZipPackageSource` overrides to return `Some(&self.data)`; `ZipPackageWriter::copy_part` attempts `ZipWriter::raw_copy_file` when raw bytes are available, silently falling back to decompress + recompress — no API changes, no breakage for `InMemoryPackageSource`
-- **Property-based fuzz coverage** (`tests/property_tests.rs`, 6 proptest cases): parser, XML text-plane, ZIP loader, and path resolver all verified to never panic on arbitrary inputs (100+ cases each)
+- **Lossless tree:** markup the model does not type passes through byte for byte, so an untouched document round trips exactly.
+- **Split placeholders:** `{{user.` and `name}}` in separate runs are stitched into one logical string.
+- **Block placement:** inline ranges, whole paragraphs, and table rows are supported. Anything else fails with a typed error instead of producing broken XML.
+- **Policies:** missing values (`Error`, `Empty`, `KeepPlaceholder`), line breaks (`InsertWordBreak`, `SplitParagraph`), and whitespace preservation.
+- **Safe output:** all inserted text is escaped, and ZIP entry names are validated against path traversal.
+- **Bounded reads:** a ZIP entry whose declared uncompressed size exceeds 100 MiB is rejected with `PackageError::EntrySizeExceeded`.
 
 ## Architecture
 
-Four-layer separation of concerns:
+The crate is one library with a pure core:
 
-1. **Public API** — `Template`, `Context`, `RenderedDocument`
-2. **Templating Layer** — Syntax parsing, AST, expression evaluation
-3. **DOCX/XML Layer** — XML normalization, placeholder stitching, rewriting
-4. **Package Layer** — ZIP/OPC reading, validation, writing
+1. **Domain** - the lossless document tree, template binding, placement rules, the resolved plan, and the evaluator. It never touches XML, ZIP, or the filesystem.
+2. **Adapters** - parse WordprocessingML into the tree and serialize it back, and read and write the DOCX package.
+3. **Public API** - `Template`, `Context`, `IntoContext`, `RenderedDocument`, options, and errors.
+
+`tests/architecture.rs` fails the build if the domain reaches for an adapter, `quick_xml`, `zip`, the filesystem, or IO.
 
 ### Module Structure
 
 ```
 src/
-├── lib.rs                 # Public re-exports, crate docs
-├── error.rs               # Top-level error types
-├── options.rs             # TemplateOptions, MissingValuePolicy, LineBreakPolicy,
-│                          #   preserve_whitespace
-├── rendered.rs            # RenderedDocument output wrapper
-├── template.rs            # Template<S> orchestration and render()
-├── context.rs             # Context and path resolution
-├── package/               # ZIP/OPC package handling
-│   ├── mod.rs             # PackageError enum (MissingRequiredPart, UnsupportedEntry,
-│   │                      #   EntrySizeExceeded, MalformedArchive)
+├── lib.rs                 # Public re-exports and crate docs
+├── error.rs               # Error, XmlError
+├── options.rs             # TemplateOptions, MissingValuePolicy, LineBreakPolicy
+├── rendered.rs            # RenderedDocument
+├── template.rs            # Template<S>, constructors, render, free render()
+├── context.rs             # Context, IntoContext
+├── domain/                # Pure model, no IO
+│   ├── document/          # Lossless tree, roles, text projection
+│   ├── template/          # Template syntax model
+│   ├── binding/           # Bind tags to positions, placement errors
+│   ├── placement/         # Classify block placement
+│   ├── plan/              # Plan, Edit, overlap check, apply
+│   └── engine/            # Evaluate a bound template into a plan
+├── adapters/              # Format and storage adapters
+│   ├── docx/              # Parse and serialize WordprocessingML
+│   └── package/           # Package adapter
+├── syntax/                # Template syntax parser (crate private)
+│   ├── ast.rs
+│   ├── span.rs
+│   └── parser.rs
+├── package/               # ZIP/OPC handling
 │   ├── source.rs          # PackageSource trait
 │   ├── writer.rs          # PackageWriter trait
-│   ├── zip_source.rs      # ZipPackageSource; MAX_ENTRY_BYTES = 100 MiB limit
+│   ├── zip_source.rs      # ZipPackageSource
 │   ├── zip_writer.rs      # ZipPackageWriter
 │   ├── memory_source.rs   # InMemoryPackageSource
 │   └── validation.rs      # Path traversal guards
-├── docx/                  # DOCX-specific knowledge
-│   ├── parts.rs           # Part name constants and matchers
-│   └── validate.rs        # Structural validation
-├── xml/                   # XML processing
-│   ├── names.rs           # Word XML namespace constants
-│   ├── escape.rs          # XML escaping utilities
-│   ├── text_plane.rs      # TextPlane, TextFragment, ParagraphBoundary,
-│   │                      #   RowBoundary, paragraphs_in_range, rows_in_range
-│   ├── rewriter.rs        # apply_replacements() event-replay rewriter;
-│   │                      #   InsertWordBreak newline handling
-│   ├── paragraph_splitter.rs # split_paragraph_at_newlines() for SplitParagraph
-│   └── normalize.rs       # Whitespace normalization stub
-├── syntax/                # Template syntax parser
-│   ├── ast.rs             # AST node definitions
-│   ├── span.rs            # Source location tracking
-│   ├── parser.rs          # winnow parser
-│   └── snapshots/         # insta snapshot tests
-├── engine/                # Template evaluation
-│   ├── path.rs            # Path resolution through JSON
-│   ├── truthiness.rs      # Boolean coercion for conditionals
-│   ├── conversion.rs      # Value-to-string formatting
-│   ├── evaluator.rs       # AST → RenderPlan (EvalScope, shift_ast_spans,
-│   │                      #   resolve_loop_row_indices)
-│   └── plan.rs            # RenderPlan, RenderOperation (TextReplacement,
-│                          #   BlockRemoval, ParagraphRemoval, RowRemoval,
-│                          #   LoopExpansion, TableRowLoopExpansion)
-└── render/                # XML mutation
-    ├── inline.rs          # apply_text_replacements() variable substitution
-    ├── block.rs           # remove_paragraph_blocks(), remove_paragraphs(),
-    │                      #   extract_paragraphs_xml(), insert_paragraphs(),
-    │                      #   remove_rows(), extract_rows_xml(), insert_rows()
-    ├── loop_renderer.rs   # apply_loop_expansions(),
-    │                      #   apply_table_row_loop_expansions()
-    └── part_renderer.rs   # render_part() four-step pipeline
+├── docx/                  # Part names and structural validation
+│   ├── parts.rs
+│   └── validate.rs
+└── api/                   # Public surface marker
 ```
 
 ## Development
 
 ### Prerequisites
 
-Rust 2021 edition or later.
+Rust 2024 edition or later (rustc 1.85+).
 
 ### Building
 

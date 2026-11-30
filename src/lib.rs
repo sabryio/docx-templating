@@ -8,8 +8,8 @@
 //! - **Variable replacement**: `{{user.name}}` with nested path support
 //! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`
-//! - **Multi-part processing**: Headers, footers, footnotes
 //! - **Safe XML handling**: Automatic escaping, no injection vulnerabilities
+//! - **Typed context**: render accepts JSON or any borrowed `serde::Serialize` value
 //!
 //! ## Architecture
 //!
@@ -81,10 +81,11 @@
 //!
 //! ## Status
 //!
-//! **Current version: 0.8.0** — Phases 0–10 complete.
+//! **Current version: 0.8.0** - Phases 0 to 8 and 10 complete.
 //! Variable replacement, conditionals, paragraph loops, table-row loops, and
-//! hardening are all production-ready. Phase 9 (multi-part: headers, footers)
-//! is in progress.
+//! hardening are production-ready. Headers, footers, footnotes and endnotes are
+//! not rendered yet: only `word/document.xml` is processed, and every other
+//! part is copied through unchanged.
 //!
 
 #![forbid(unsafe_code)]

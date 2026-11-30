@@ -87,7 +87,7 @@ fn internal_modules_are_private() {
         .expect("read lib.rs");
     let code = code_lines(&lib);
 
-    for module in ["domain", "adapters", "engine", "render", "xml", "syntax"] {
+    for module in ["domain", "adapters", "api", "syntax"] {
         let public = format!("pub mod {module}");
         assert!(
             !code.contains(&public),
