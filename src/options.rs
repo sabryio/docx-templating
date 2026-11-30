@@ -77,12 +77,14 @@ pub struct TemplateOptions {
 
 impl TemplateOptions {
     /// Set the missing value policy.
+    #[must_use]
     pub fn missing_value_policy(mut self, policy: MissingValuePolicy) -> Self {
         self.missing_value_policy = policy;
         self
     }
 
     /// Set the line break policy.
+    #[must_use]
     pub fn line_break_policy(mut self, policy: LineBreakPolicy) -> Self {
         self.line_break_policy = policy;
         self
@@ -94,6 +96,7 @@ impl TemplateOptions {
     /// `<w:t>` elements whose replacement text starts or ends with whitespace,
     /// preventing Word from stripping those spaces. Set to `false` to suppress
     /// the attribute and let Word normalise whitespace itself.
+    #[must_use]
     pub fn preserve_whitespace(mut self, preserve: bool) -> Self {
         self.preserve_whitespace = preserve;
         self

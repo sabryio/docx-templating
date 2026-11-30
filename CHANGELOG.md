@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Ergonomic public API
+
+- ✅ **`docx_templater::render` loads a template and renders it in one call.** `render("template.docx", &invoice)?` wraps `Template::from_path` and `Template::render` for a template rendered once. Load with `Template::from_path` when the same template is rendered several times, because loading is the expensive step.
+- ✅ **`Template::render` accepts more than a JSON value.** It takes `impl IntoContext`, implemented for `Context`, `serde_json::Value` and `&T where T: Serialize`, so `template.render(&invoice)` works without building a `Value` first. `Context` also implements `IntoContext`, `Serialize` and `Default`, which gives an empty object.
+- ✅ **`Template` has a default type parameter.** `Template` on its own names the file backed template, and `Template<InMemoryPackageSource>` still names the in memory one.
+- ✅ **`Template::from_bytes` accepts `impl Into<Vec<u8>>`**, so a byte slice or a byte array loads without the caller building a `Vec`.
+- ✅ **`RenderedDocument` implements `AsRef<[u8]>` and `From<RenderedDocument> for Vec<u8>`**, so it can be handed to anything that takes bytes.
+- ✅ **`Error::is_missing_value`** tells a missing field apart from a malformed template, which pairs with `MissingValuePolicy::Error`.
+- ✅ `Template::with_options` and the `TemplateOptions` builders are `#[must_use]`.
+- **Tests:** `tests/public_api.rs` pins each shape, and the crate docs show both a JSON context and a borrowed struct.
+
 ### Changed — Document model pipeline
 
 - ✅ **One pipeline replaces the legacy renderer.** `Template::from_source` calls `parse_part` to build a lossless document tree, `bind` to attach the template syntax, `evaluate` to produce a resolved plan tree, `apply` to mutate a copy of the tree, and `serialize` to write the part. `src/xml/text_plane.rs`, `src/xml/paragraph_splitter.rs`, `src/xml/rewriter.rs`, `src/render/*` and the legacy `src/engine/*` are deleted.
@@ -24,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ `docx_templater::engine`, `docx_templater::render`, `docx_templater::xml` and `docx_templater::syntax` are no longer public. `TextPlane`, `extract_text_plane`, `parse_template` and the legacy render plan types are gone.
 - ✅ `pub mod docx`, `pub mod error` and `pub mod package` remain public. `BindingError`, `PlanError`, `RenderError`, `XmlError` and `ContextError` are re-exported at the crate root, and `XmlError` now lives in `error`.
 - ✅ `Context::resolve` is crate visible only, because template paths are an internal representation. Callers outside the crate reach values by rendering a template.
-- **Tests:** 214 lib tests, 154 integration tests and 9 doc tests pass.
+- **Tests:** 223 lib tests, 160 integration tests and 15 doc tests pass.
 
 ### Fixed — Table layout preservation and render-order bugs
 

@@ -74,6 +74,18 @@ impl RenderedDocument {
     }
 }
 
+impl AsRef<[u8]> for RenderedDocument {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl From<RenderedDocument> for Vec<u8> {
+    fn from(document: RenderedDocument) -> Self {
+        document.bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -92,5 +104,19 @@ mod tests {
         let bytes = vec![1, 2, 3];
         let doc = RenderedDocument::new(bytes.clone());
         assert_eq!(doc.into_bytes(), bytes);
+    }
+
+    #[test]
+    fn as_ref_returns_the_bytes() {
+        let doc = RenderedDocument::new(vec![1, 2, 3]);
+        let bytes: &[u8] = doc.as_ref();
+        assert_eq!(bytes, &[1, 2, 3]);
+    }
+
+    #[test]
+    fn a_document_converts_into_a_byte_vector() {
+        let doc = RenderedDocument::new(vec![1, 2, 3]);
+        let bytes: Vec<u8> = doc.into();
+        assert_eq!(bytes, vec![1, 2, 3]);
     }
 }

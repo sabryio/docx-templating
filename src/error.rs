@@ -2,6 +2,7 @@
 //!
 //! This module defines the top-level [`enum@Error`] enum and domain-specific error types.
 
+use crate::domain::engine::RenderError;
 use thiserror::Error;
 
 /// Result type alias for docx-templater operations.
@@ -41,6 +42,30 @@ pub enum Error {
     /// Context data error.
     #[error("invalid template context: {0}")]
     Context(#[from] crate::context::ContextError),
+}
+
+impl Error {
+    /// Whether this error is a missing template value.
+    ///
+    /// Use it to tell a missing field apart from a malformed template when the
+    /// caller wants to fall back to
+    /// [`MissingValuePolicy::Empty`](crate::MissingValuePolicy).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use docx_templater::{Error, RenderError};
+    ///
+    /// let error = Error::Render(RenderError::MissingValue {
+    ///     path: "user.name".to_owned(),
+    ///     part: Some("word/document.xml".to_owned()),
+    /// });
+    /// assert!(error.is_missing_value());
+    /// ```
+    #[must_use]
+    pub fn is_missing_value(&self) -> bool {
+        matches!(self, Error::Render(RenderError::MissingValue { .. }))
+    }
 }
 
 /// XML error type.

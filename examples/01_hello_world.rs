@@ -3,6 +3,10 @@
 //! The simplest possible docx-templater example.
 //! Loads a one-paragraph template and substitutes `{{name}}`.
 //!
+//! `docx_templater::render` loads and renders in one call. Use
+//! `Template::from_path` instead when the same template is rendered more than
+//! once, because loading is the expensive step.
+//!
 //! **First run:** generate the template file:
 //! ```shell
 //! cargo run --bin gen-examples
@@ -13,18 +17,17 @@
 //! cargo run --example 01_hello_world
 //! ```
 
-use docx_templater::Template;
 use serde_json::json;
 use std::path::Path;
 
 fn main() {
-    // Load the pre-built template from examples/input/.
-    let template = Template::from_path("examples/input/hello-world.docx")
-        .expect("template not found — run `cargo run --bin gen-examples` first");
-
-    let rendered = template
-        .render(json!({ "name": "Ada Lovelace" }))
-        .expect("render");
+    // Load the pre-built template from examples/input/ and render it in one
+    // call. Run `cargo run --bin gen-examples` first to create the template.
+    let rendered = docx_templater::render(
+        "examples/input/hello-world.docx",
+        json!({ "name": "Ada Lovelace" }),
+    )
+    .expect("template not found or render failed. Run `cargo run --bin gen-examples` first.");
 
     let out_dir = Path::new("examples/output");
     let out_path = out_dir.join("hello-world.docx");

@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::adapters::docx::{parse_part, serialize};
-use crate::context::Context;
+use crate::context::IntoContext;
 use crate::docx::parts::DOCUMENT;
 use crate::domain::binding::{BoundTemplate, bind};
 use crate::domain::document::Document;
@@ -19,6 +19,10 @@ use std::path::Path;
 /// The template is loaded once and can be rendered multiple times
 /// with different contexts. Parsing and validation happen at load time.
 ///
+/// The type parameter selects the package source and defaults to
+/// [`ZipPackageSource`], so `Template` on its own is the file backed template
+/// and `Template<InMemoryPackageSource>` is the in memory one.
+///
 /// # Examples
 ///
 /// ```no_run
@@ -32,7 +36,7 @@ use std::path::Path;
 /// # Ok(())
 /// # }
 /// ```
-pub struct Template<S: PackageSource> {
+pub struct Template<S: PackageSource = ZipPackageSource> {
     source: S,
     options: TemplateOptions,
     document: Document,
@@ -81,14 +85,17 @@ impl Template<ZipPackageSource> {
 
     /// Load a template from raw bytes.
     ///
+    /// Accepts anything that converts into a `Vec<u8>`, so `Vec<u8>`, a byte
+    /// slice and a byte array all work.
+    ///
     /// # Errors
     ///
     /// Returns error if:
     /// - Bytes are not a valid ZIP
     /// - Required DOCX parts are missing
     /// - Template syntax is invalid
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
-        let source = ZipPackageSource::from_bytes(bytes)?;
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Result<Self> {
+        let source = ZipPackageSource::from_bytes(bytes.into())?;
         Self::from_source(source)
     }
 }
@@ -136,6 +143,7 @@ impl<S: PackageSource> Template<S> {
     /// # Ok(())
     /// # }
     /// ```
+    #[must_use]
     pub fn with_options(mut self, options: TemplateOptions) -> Self {
         self.options = options;
         self
@@ -143,18 +151,37 @@ impl<S: PackageSource> Template<S> {
 
     /// Render the template with the given context.
     ///
-    /// Evaluates all variable placeholders against the context and generates
-    /// a new DOCX document with replacements applied.
+    /// Accepts a [`crate::Context`], a [`serde_json::Value`] such as the result of
+    /// [`serde_json::json!`], or a reference to any [`serde::Serialize`] value.
     ///
     /// # Errors
     ///
     /// Returns error if:
+    /// - The context cannot be serialized to JSON
     /// - Context resolution fails
-    /// - Missing variables (with Error policy)
-    /// - XML rewriting fails
+    /// - Missing variables (with `MissingValuePolicy::Error`)
+    /// - Applying the render plan fails
     /// - ZIP writing fails
-    pub fn render(&self, context: impl Into<Context>) -> Result<RenderedDocument> {
-        let context = context.into();
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use docx_templater::Template;
+    /// # use serde::Serialize;
+    /// # fn example() -> docx_templater::Result<()> {
+    /// #[derive(Serialize)]
+    /// struct Invoice {
+    ///     total: u32,
+    /// }
+    ///
+    /// let template = Template::from_path("template.docx")?;
+    /// let invoice = Invoice { total: 42 };
+    /// let rendered = template.render(&invoice)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn render(&self, context: impl IntoContext) -> Result<RenderedDocument> {
+        let context = context.into_context()?;
 
         // Evaluate the bound template into a resolved plan.
         let plan = evaluate(&self.document, &self.bound, &context, &self.options)?;
@@ -193,6 +220,37 @@ impl<S: PackageSource> Template<S> {
     }
 }
 
+/// Load a template from a file and render it in one call.
+///
+/// This wraps [`Template::from_path`] and [`Template::render`] for the common
+/// case of a template that is rendered once. When the same template is rendered
+/// several times, load it with [`Template::from_path`] and call
+/// [`Template::render`] on it, because loading is the expensive step.
+///
+/// The context accepts the same values as [`Template::render`]: a
+/// [`crate::Context`], a [`serde_json::Value`], or a reference to any
+/// [`serde::Serialize`] value.
+///
+/// # Errors
+///
+/// Returns the same errors as [`Template::from_path`] and [`Template::render`].
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn example() -> docx_templater::Result<()> {
+/// let rendered = docx_templater::render(
+///     "template.docx",
+///     serde_json::json!({ "name": "Ada" }),
+/// )?;
+/// rendered.write_to_file("output.docx")?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn render(path: impl AsRef<Path>, context: impl IntoContext) -> Result<RenderedDocument> {
+    Template::from_path(path)?.render(context)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -222,6 +280,20 @@ mod tests {
         source.add_part("word/document.xml", doc_xml.into_bytes());
 
         Template::from_source(source).unwrap()
+    }
+
+    /// Read `word/document.xml` back out of a rendered package.
+    fn document_xml(rendered: &RenderedDocument) -> String {
+        use std::io::Cursor;
+        use zip::ZipArchive;
+
+        let cursor = Cursor::new(rendered.as_bytes());
+        let mut archive = ZipArchive::new(cursor).unwrap();
+        let mut doc_file = archive.by_name("word/document.xml").unwrap();
+
+        let mut doc_xml = String::new();
+        std::io::Read::read_to_string(&mut doc_file, &mut doc_xml).unwrap();
+        doc_xml
     }
 
     #[test]
@@ -257,19 +329,20 @@ mod tests {
         let template = make_test_template("Hello {{name}}!");
         let rendered = template.render(json!({"name": "Ada"})).unwrap();
 
-        // The output is a complete DOCX (ZIP) file, not raw XML
-        // To verify, we need to extract document.xml from the ZIP
-        use std::io::Cursor;
-        use zip::ZipArchive;
+        assert!(document_xml(&rendered).contains("Hello Ada!"));
+    }
 
-        let cursor = Cursor::new(rendered.as_bytes());
-        let mut archive = ZipArchive::new(cursor).unwrap();
-        let mut doc_file = archive.by_name("word/document.xml").unwrap();
+    #[test]
+    fn render_accepts_a_borrowed_struct() {
+        #[derive(serde::Serialize)]
+        struct Data {
+            name: &'static str,
+        }
 
-        let mut doc_xml = String::new();
-        std::io::Read::read_to_string(&mut doc_file, &mut doc_xml).unwrap();
+        let template = make_test_template("Hello {{name}}!");
+        let rendered = template.render(&Data { name: "Ada" }).unwrap();
 
-        assert!(doc_xml.contains("Hello Ada!"));
+        assert!(document_xml(&rendered).contains("Hello Ada!"));
     }
 
     #[test]
@@ -288,17 +361,6 @@ mod tests {
 
         let rendered = template.render(json!({})).unwrap();
 
-        // Extract document.xml from the ZIP
-        use std::io::Cursor;
-        use zip::ZipArchive;
-
-        let cursor = Cursor::new(rendered.as_bytes());
-        let mut archive = ZipArchive::new(cursor).unwrap();
-        let mut doc_file = archive.by_name("word/document.xml").unwrap();
-
-        let mut doc_xml = String::new();
-        std::io::Read::read_to_string(&mut doc_file, &mut doc_xml).unwrap();
-
-        assert!(doc_xml.contains("Hello !"));
+        assert!(document_xml(&rendered).contains("Hello !"));
     }
 }

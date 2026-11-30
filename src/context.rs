@@ -1,6 +1,8 @@
 //! Template context and data lookup.
 //!
-//! Provides the [`Context`] type for supplying data to templates.
+//! Provides the [`Context`] type for supplying data to templates, and the
+//! [`IntoContext`] trait that lets `Template::render` accept JSON, a context or
+//! any borrowed serializable value.
 
 #[cfg(test)]
 use crate::syntax::ast::Path;
@@ -56,7 +58,7 @@ impl Context {
     /// let user = User { name: "Ada".into(), age: 36 };
     /// let ctx = Context::from_serialize(&user).unwrap();
     /// ```
-    pub fn from_serialize<T: Serialize>(value: &T) -> crate::Result<Self> {
+    pub fn from_serialize<T: Serialize + ?Sized>(value: &T) -> crate::Result<Self> {
         let json = serde_json::to_value(value).map_err(ContextError::Serialization)?;
         Ok(Self::from_json(json))
     }
@@ -83,6 +85,78 @@ impl Context {
 impl From<Value> for Context {
     fn from(value: Value) -> Self {
         Self::from_json(value)
+    }
+}
+
+impl Default for Context {
+    /// An empty context, the same as `Context::from_json(json!({}))`.
+    fn default() -> Self {
+        Self::from_json(Value::Object(serde_json::Map::new()))
+    }
+}
+
+impl Serialize for Context {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.root.serialize(serializer)
+    }
+}
+
+/// Anything that can be turned into a [`Context`].
+///
+/// [`Template::render`](crate::Template::render) takes `impl IntoContext`, so a
+/// caller can pass whichever form they already have:
+///
+/// - a [`Context`], by value or by reference
+/// - a [`serde_json::Value`], such as the result of [`serde_json::json!`]
+/// - a reference to any [`serde::Serialize`] value, such as a borrowed struct
+///
+/// Passing a reference avoids cloning the data and keeps the struct in the
+/// caller's own type.
+///
+/// # Examples
+///
+/// ```
+/// use docx_templater::{Context, IntoContext};
+/// use serde::Serialize;
+///
+/// #[derive(Serialize)]
+/// struct User {
+///     name: String,
+/// }
+///
+/// let user = User { name: "Ada".into() };
+/// let context = user.into_context().unwrap();
+/// assert!(context.into_context().is_ok());
+/// ```
+pub trait IntoContext {
+    /// Convert this value into a context.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextError::Serialization`] if the value cannot be
+    /// represented as JSON, which only happens for borrowed serializable
+    /// values.
+    fn into_context(self) -> crate::Result<Context>;
+}
+
+impl IntoContext for Context {
+    fn into_context(self) -> crate::Result<Context> {
+        Ok(self)
+    }
+}
+
+impl IntoContext for Value {
+    fn into_context(self) -> crate::Result<Context> {
+        Ok(Context::from_json(self))
+    }
+}
+
+impl<T: Serialize + ?Sized> IntoContext for &T {
+    fn into_context(self) -> crate::Result<Context> {
+        Context::from_serialize(self)
     }
 }
 
@@ -181,5 +255,52 @@ mod tests {
 
         let result = ctx.resolve(&path);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_default_context_is_an_empty_object() {
+        let ctx = Context::default();
+        assert_eq!(ctx.root(), &json!({}));
+    }
+
+    #[test]
+    fn test_context_serializes_as_its_root_value() {
+        let ctx = Context::from_json(json!({"name": "Ada"}));
+        assert_eq!(serde_json::to_value(&ctx).unwrap(), json!({"name": "Ada"}));
+    }
+
+    #[test]
+    fn test_into_context_accepts_a_context() {
+        let ctx = Context::from_json(json!({"name": "Ada"}));
+        assert_eq!(ctx.into_context().unwrap().root(), &json!({"name": "Ada"}));
+    }
+
+    #[test]
+    fn test_into_context_accepts_a_value() {
+        let ctx = json!({"name": "Ada"}).into_context().unwrap();
+        assert_eq!(ctx.root(), &json!({"name": "Ada"}));
+    }
+
+    #[test]
+    fn test_into_context_accepts_a_borrowed_struct() {
+        #[derive(Serialize)]
+        struct User {
+            name: String,
+        }
+
+        let user = User {
+            name: "Ada".to_owned(),
+        };
+
+        // A plain value reaches the reference impl through method autoref.
+        let ctx = user.into_context().unwrap();
+        assert_eq!(ctx.root(), &json!({"name": "Ada"}));
+    }
+
+    #[test]
+    fn test_into_context_accepts_a_borrowed_context() {
+        let ctx = Context::from_json(json!({"name": "Ada"}));
+        let copied = (&ctx).into_context().unwrap();
+        assert_eq!(copied.root(), &json!({"name": "Ada"}));
     }
 }

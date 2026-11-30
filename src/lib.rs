@@ -20,8 +20,8 @@
 //!    filesystem.
 //! 2. **Adapters** (`adapters`) - parse XML into the document model and write it
 //!    back, and read and write the DOCX package.
-//! 3. **Public API** - `Template`, `Context`, `RenderedDocument`, options and
-//!    errors.
+//! 3. **Public API** - `Template`, `Context`, `IntoContext`, `RenderedDocument`,
+//!    options and errors.
 //!
 //! `tests/architecture.rs` enforces the boundary between the domain and the
 //! adapters.
@@ -43,6 +43,40 @@
 //!
 //! output.write_to_file("output.docx")?;
 //! # Ok::<(), docx_templater::Error>(())
+//! ```
+//!
+//! Any borrowed [`serde::Serialize`] value works as the context, so a caller can
+//! pass their own struct instead of building JSON:
+//!
+//! ```rust,no_run
+//! use docx_templater::Template;
+//! use serde::Serialize;
+//!
+//! #[derive(Serialize)]
+//! struct Invoice {
+//!     total: u32,
+//! }
+//!
+//! # fn example() -> docx_templater::Result<()> {
+//! let template = Template::from_path("template.docx")?;
+//! let rendered = template.render(&Invoice { total: 42 })?;
+//! rendered.write_to_file("output.docx")?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! For a template that is rendered once, [`render`] loads and renders it in a
+//! single call:
+//!
+//! ```rust,no_run
+//! # fn example() -> docx_templater::Result<()> {
+//! let rendered = docx_templater::render(
+//!     "template.docx",
+//!     serde_json::json!({ "name": "Ada" }),
+//! )?;
+//! rendered.write_to_file("output.docx")?;
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! ## Status
@@ -80,11 +114,11 @@ mod rendered;
 mod template;
 
 // Public re-exports
-pub use context::{Context, ContextError};
+pub use context::{Context, ContextError, IntoContext};
 pub use domain::binding::BindingError;
 pub use domain::engine::RenderError;
 pub use domain::plan::PlanError;
 pub use error::{Error, Result, XmlError};
 pub use options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 pub use rendered::RenderedDocument;
-pub use template::Template;
+pub use template::{Template, render};
