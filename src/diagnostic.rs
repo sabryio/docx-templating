@@ -414,6 +414,24 @@ impl Detail {
                 Self::for_optional_part(part.as_deref())
                     .help(format!("filter '{name}' reported: {message}"))
             }
+            RenderError::InvalidComparison {
+                operator,
+                left,
+                right,
+                part,
+            } => Self::for_optional_part(part.as_deref()).help(format!(
+                "'{operator}' orders numbers and strings; {left} and {right} have no order"
+            )),
+            RenderError::InvalidLiteral { literal, part } => {
+                Self::for_optional_part(part.as_deref()).help(format!(
+                    "'{literal}' is not a number; write an integer or decimal such as 42 or 2.5"
+                ))
+            }
+            RenderError::ExpressionNotSupported { part, .. } => {
+                Self::for_optional_part(part.as_deref()).help(
+                    "use comparisons and boolean logic in an if condition, not in a value placeholder",
+                )
+            }
             RenderError::UnsupportedBlockPlacement { part, .. } => {
                 Self::for_optional_part(part.as_deref())
                     .help("move the block so it covers whole paragraphs or whole table rows")

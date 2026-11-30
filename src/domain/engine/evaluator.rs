@@ -24,7 +24,8 @@ use crate::domain::plan::{Edit, InlineFragment, NodePath, Plan, TextTarget};
 use crate::filters::FilterRegistry;
 use crate::options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 use crate::syntax::ast::{
-    Expression, FilterCall, ForNode, IfNode, Node as AstNode, Path, PathSegment,
+    ComparisonOperator, Expression, FilterCall, ForNode, IfNode, Literal, LogicalOperator,
+    Node as AstNode, Path, PathSegment,
 };
 
 use super::conversion::{type_name, value_to_string};
@@ -727,18 +728,12 @@ impl<'a> Evaluator<'a> {
         expression: &Expression,
         scope: &EvalScope<'_>,
     ) -> Result<Value, RenderError> {
-        match expression {
-            Expression::Path(_) | Expression::Filter(_) => Ok(self
-                .evaluate_value(expression, scope)?
-                .unwrap_or(Value::Null)),
-            Expression::Not(inner) => {
-                let value = self.evaluate_condition(inner, scope)?;
-                Ok(Value::Bool(!is_truthy(&value)))
-            }
-        }
+        Ok(self
+            .evaluate_value(expression, scope)?
+            .unwrap_or(Value::Null))
     }
 
-    /// Evaluate a value expression, applying any filters in source order.
+    /// Evaluate an expression to a value.
     ///
     /// A missing path becomes `Null` when filters are present, so a filter such
     /// as `default` can supply a replacement. A bare missing path stays `None`
@@ -752,6 +747,7 @@ impl<'a> Evaluator<'a> {
             Expression::Path(path) => Ok(scope
                 .resolve(path)?
                 .map(|resolved| resolved.value().clone())),
+            Expression::Literal(literal) => Ok(Some(self.literal_value(literal)?)),
             Expression::Filter(filter) => {
                 let Expression::Path(path) = filter.value.as_ref() else {
                     return Err(self.invalid("a filter applies to a path"));
@@ -765,7 +761,108 @@ impl<'a> Evaluator<'a> {
                 }
                 Ok(Some(value))
             }
-            Expression::Not(_) => Err(self.invalid("'not' is not supported in a value")),
+            Expression::Not(inner) => {
+                let value = self.evaluate_value(inner, scope)?.unwrap_or(Value::Null);
+                Ok(Some(Value::Bool(!is_truthy(&value))))
+            }
+            Expression::Comparison(comparison) => {
+                let left = self
+                    .evaluate_value(&comparison.left, scope)?
+                    .unwrap_or(Value::Null);
+                let right = self
+                    .evaluate_value(&comparison.right, scope)?
+                    .unwrap_or(Value::Null);
+                Ok(Some(Value::Bool(self.compare(
+                    &left,
+                    comparison.operator,
+                    &right,
+                )?)))
+            }
+            Expression::Logical(logical) => {
+                let left = self
+                    .evaluate_value(&logical.left, scope)?
+                    .unwrap_or(Value::Null);
+                match logical.operator {
+                    LogicalOperator::And if !is_truthy(&left) => {
+                        return Ok(Some(Value::Bool(false)));
+                    }
+                    LogicalOperator::Or if is_truthy(&left) => {
+                        return Ok(Some(Value::Bool(true)));
+                    }
+                    LogicalOperator::And | LogicalOperator::Or => {}
+                }
+
+                let right = self
+                    .evaluate_value(&logical.right, scope)?
+                    .unwrap_or(Value::Null);
+                Ok(Some(Value::Bool(is_truthy(&right))))
+            }
+        }
+    }
+
+    /// Turn a literal written in the template into a JSON value.
+    fn literal_value(&self, literal: &Literal) -> Result<Value, RenderError> {
+        match literal {
+            Literal::String(text) => Ok(Value::String(text.clone())),
+            Literal::Bool(value) => Ok(Value::Bool(*value)),
+            Literal::Null => Ok(Value::Null),
+            Literal::Number(raw) => {
+                if let Ok(Value::Number(number)) = serde_json::from_str::<Value>(raw) {
+                    return Ok(Value::Number(number));
+                }
+                let number = raw
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .ok_or_else(|| RenderError::InvalidLiteral {
+                        literal: raw.clone(),
+                        part: Some(self.bound.part().to_owned()),
+                    })?;
+                Ok(Value::Number(number))
+            }
+        }
+    }
+
+    /// Compare two values.
+    fn compare(
+        &self,
+        left: &Value,
+        operator: ComparisonOperator,
+        right: &Value,
+    ) -> Result<bool, RenderError> {
+        match operator {
+            ComparisonOperator::Equal => Ok(values_equal(left, right)),
+            ComparisonOperator::NotEqual => Ok(!values_equal(left, right)),
+            ComparisonOperator::Less
+            | ComparisonOperator::LessEqual
+            | ComparisonOperator::Greater
+            | ComparisonOperator::GreaterEqual => {
+                let ordering = match (left, right) {
+                    (Value::Number(left), Value::Number(right)) => compare_numbers(left, right),
+                    (Value::String(left), Value::String(right)) => Some(left.cmp(right)),
+                    _ => {
+                        return Err(RenderError::InvalidComparison {
+                            operator: operator.as_str().to_owned(),
+                            left: type_name(left).to_owned(),
+                            right: type_name(right).to_owned(),
+                            part: Some(self.bound.part().to_owned()),
+                        });
+                    }
+                };
+                let ordering = ordering.ok_or_else(|| RenderError::InvalidComparison {
+                    operator: operator.as_str().to_owned(),
+                    left: type_name(left).to_owned(),
+                    right: type_name(right).to_owned(),
+                    part: Some(self.bound.part().to_owned()),
+                })?;
+                Ok(match operator {
+                    ComparisonOperator::Less => ordering == std::cmp::Ordering::Less,
+                    ComparisonOperator::LessEqual => ordering != std::cmp::Ordering::Greater,
+                    ComparisonOperator::Greater => ordering == std::cmp::Ordering::Greater,
+                    ComparisonOperator::GreaterEqual => ordering != std::cmp::Ordering::Less,
+                    ComparisonOperator::Equal | ComparisonOperator::NotEqual => false,
+                })
+            }
         }
     }
 
@@ -796,8 +893,15 @@ impl<'a> Evaluator<'a> {
                 Expression::Path(path) => path,
                 _ => return Err(self.invalid("a filter applies to a path")),
             },
-            Expression::Not(_) => {
-                return Err(self.invalid("'not' is not supported in a variable placeholder"));
+            Expression::Literal(_) => {
+                return Err(self.unsupported_expression(
+                    "a literal cannot be inserted on its own; write a path to a context value",
+                ));
+            }
+            Expression::Not(_) | Expression::Comparison(_) | Expression::Logical(_) => {
+                return Err(self.unsupported_expression(
+                    "a comparison or boolean expression cannot be inserted as text; use it in an if condition",
+                ));
             }
         };
 
@@ -873,7 +977,12 @@ impl<'a> Evaluator<'a> {
                     }),
                 }
             }
-            Expression::Not(_) => Err(self.invalid("'not' is not a valid iterable")),
+            Expression::Not(_)
+            | Expression::Comparison(_)
+            | Expression::Logical(_)
+            | Expression::Literal(_) => {
+                Err(self.unsupported_expression("only a path or a filtered path can be iterated"))
+            }
         }
     }
 
@@ -1034,6 +1143,50 @@ impl<'a> Evaluator<'a> {
             part: Some(self.bound.part().to_owned()),
         }
     }
+
+    fn unsupported_expression(&self, message: &str) -> RenderError {
+        RenderError::ExpressionNotSupported {
+            message: message.to_owned(),
+            part: Some(self.bound.part().to_owned()),
+        }
+    }
+}
+
+/// Whether two values are equal, treating numeric spellings of the same number
+/// as equal.
+fn values_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => numbers_equal(left, right),
+        _ => left == right,
+    }
+}
+
+/// Compare two JSON numbers without losing integer precision.
+fn compare_numbers(
+    left: &serde_json::Number,
+    right: &serde_json::Number,
+) -> Option<std::cmp::Ordering> {
+    if let (Some(left), Some(right)) = (left.as_i64(), right.as_i64()) {
+        return Some(left.cmp(&right));
+    }
+    if let (Some(left), Some(right)) = (left.as_u64(), right.as_u64()) {
+        return Some(left.cmp(&right));
+    }
+    left.as_f64().partial_cmp(&right.as_f64())
+}
+
+/// Compare two JSON numbers without losing integer precision.
+fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {
+    if let (Some(left), Some(right)) = (left.as_i64(), right.as_i64()) {
+        return left == right;
+    }
+    if let (Some(left), Some(right)) = (left.as_u64(), right.as_u64()) {
+        return left == right;
+    }
+    if let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) {
+        return left == right;
+    }
+    left == right
 }
 
 /// Find the rows whose inline `for` loop clones the whole row.

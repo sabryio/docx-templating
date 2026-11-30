@@ -79,6 +79,37 @@ pub enum RenderError {
         part: Option<String>,
     },
 
+    /// Two values cannot be ordered with the requested operator.
+    #[error("cannot compare {left} and {right} with '{operator}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    InvalidComparison {
+        /// The operator as written in the template.
+        operator: String,
+        /// Type of the left value.
+        left: String,
+        /// Type of the right value.
+        right: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// A number literal in the template is not a valid number.
+    #[error("invalid number literal '{literal}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    InvalidLiteral {
+        /// The literal as written in the template.
+        literal: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// An expression cannot be used in this position.
+    #[error("{message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    ExpressionNotSupported {
+        /// Explanation of the unsupported use.
+        message: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
     /// Block placement is not supported in DOCX structure.
     #[error("unsupported block placement: {message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     UnsupportedBlockPlacement {

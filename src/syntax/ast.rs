@@ -109,11 +109,111 @@ pub enum Expression {
     /// A path expression: `name`, `user.name`, `items.0`.
     Path(Path),
 
+    /// A literal value: `"open"`, `42`, `true`, `null`.
+    Literal(Literal),
+
     /// Logical negation: `not expression`.
     Not(Box<Expression>),
 
     /// A path with one or more filters: `name | upper`, `price | format: "0.00"`.
     Filter(FilterExpression),
+
+    /// A comparison: `total > 100`, `status == "open"`.
+    Comparison(ComparisonExpression),
+
+    /// A logical combination: `active and verified`, `draft or revised`.
+    Logical(LogicalExpression),
+}
+
+/// A literal value written in a template expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    /// A quoted string, already unescaped: `"open"` or `'open'`.
+    String(String),
+
+    /// A number in its source spelling: `42`, `-1`, `2.5`, `1e3`.
+    ///
+    /// The spelling is kept so the evaluator can preserve integers exactly.
+    Number(String),
+
+    /// `true` or `false`.
+    Bool(bool),
+
+    /// `null`.
+    Null,
+}
+
+/// A comparison between two value expressions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComparisonExpression {
+    /// The left operand.
+    pub left: Box<Expression>,
+
+    /// The comparison operator.
+    pub operator: ComparisonOperator,
+
+    /// The right operand.
+    pub right: Box<Expression>,
+}
+
+/// A comparison operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComparisonOperator {
+    /// `==`
+    Equal,
+
+    /// `!=`
+    NotEqual,
+
+    /// `<`
+    Less,
+
+    /// `<=`
+    LessEqual,
+
+    /// `>`
+    Greater,
+
+    /// `>=`
+    GreaterEqual,
+}
+
+impl ComparisonOperator {
+    /// The operator as it is written in a template.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ComparisonOperator::Equal => "==",
+            ComparisonOperator::NotEqual => "!=",
+            ComparisonOperator::Less => "<",
+            ComparisonOperator::LessEqual => "<=",
+            ComparisonOperator::Greater => ">",
+            ComparisonOperator::GreaterEqual => ">=",
+        }
+    }
+}
+
+/// A logical combination of two expressions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogicalExpression {
+    /// The left operand.
+    pub left: Box<Expression>,
+
+    /// The logical operator.
+    pub operator: LogicalOperator,
+
+    /// The right operand.
+    pub right: Box<Expression>,
+}
+
+/// A logical operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LogicalOperator {
+    /// `and`
+    And,
+
+    /// `or`
+    Or,
 }
 
 /// A value expression with a chain of filters.

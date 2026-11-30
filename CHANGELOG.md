@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Comparisons and boolean logic
+
+- ✅ **Conditions compare values.** `{% if total > 100 %}`, `{% if status == "open" %}`, `{% if quantity <= 0 %}` and the other comparison operators work with paths, string, number, boolean and null literals, filtered values and parenthesized expressions.
+- ✅ **Conditions combine expressions with `and`, `or` and `not`.** `{% if active and verified %}` and `{% if not (draft or revised) %}` read naturally, `not` binds tighter than `and`, `and` binds tighter than `or`, and parentheses override the order.
+- ✅ **`and` and `or` short circuit**, so a comparison on the skipped side never runs. `{% if false and name > 1 %}` is false even when `name` is a string.
+- ✅ **Numbers keep their precision.** Equality treats `10` and `10.0` as equal, and ordering compares integers without converting them to floating point.
+- ✅ **Clear errors for unsupported uses.** Ordering a string against a number reports `RenderError::InvalidComparison` with both types, and a comparison used as text or as a loop iterable reports `RenderError::ExpressionNotSupported`. Both render a help line in `Template::diagnostic`.
+- **Tests:** `tests/expressions.rs` covers every operator, mixed integer and float equality, ordering, boolean and null literals, string ordering, `and`/`or`/`not`, precedence, parentheses, filters in a comparison, short circuit, a comparison inside a loop, and both error variants.
+
 ### Added: Filters
 
-- ? **Filters transform a value before it is inserted.** `{{name | upper}}` changes a placeholder, `{{nickname | default: "friend"}}` supplies a fallback, `{{tags | join: ", "}}` formats an array, and chains such as `{{name | trim | upper}}` apply left to right.
-- ? **Six built in filters:** `upper`, `lower`, `trim`, `default: "text"`, `len` and `join: ", "`. `default` replaces a missing or null value, so a missing path becomes null before the filter runs.
-- ? **Filters work in conditions and iterables.** `{% if items | len %}` tests the filtered value, and `{% for item in items | reverse %}` iterates over the filtered value, including a custom filter that returns an array.
-- ? **Custom filters are registered on `TemplateOptions`.** `TemplateOptions::default().filter("shout", closure)` accepts a closure over the current value and the optional argument, and `FilterRegistry` exposes `insert`, `get`, `contains`, `remove`, `len` and `is_empty`.
-- ? **Typed filter errors.** `RenderError::UnknownFilter` names an unregistered filter, and `RenderError::FilterFailed` carries the reason from a filter. Both include the DOCX part and render a help line in `Template::diagnostic`.
+- ✅ **Filters transform a value before it is inserted.** `{{name | upper}}` changes a placeholder, `{{nickname | default: "friend"}}` supplies a fallback, `{{tags | join: ", "}}` formats an array, and chains such as `{{name | trim | upper}}` apply left to right.
+- ✅ **Six built in filters:** `upper`, `lower`, `trim`, `default: "text"`, `len` and `join: ", "`. `default` replaces a missing or null value, so a missing path becomes null before the filter runs.
+- ✅ **Filters work in conditions and iterables.** `{% if items | len %}` tests the filtered value, and `{% for item in items | reverse %}` iterates over the filtered value, including a custom filter that returns an array.
+- ✅ **Custom filters are registered on `TemplateOptions`.** `TemplateOptions::default().filter("shout", closure)` accepts a closure over the current value and the optional argument, and `FilterRegistry` exposes `insert`, `get`, `contains`, `remove`, `len` and `is_empty`.
+- ✅ **Typed filter errors.** `RenderError::UnknownFilter` names an unregistered filter, and `RenderError::FilterFailed` carries the reason from a filter. Both include the DOCX part and render a help line in `Template::diagnostic`.
 - **Tests:** `tests/filters.rs` covers each built in filter, chains, default with a missing path and with null, len and join, filters in a condition, filters in a loop body, a custom filter on an iterable, custom filter registration, both error variants, the missing value policy when no filter is present, and filters in a header.
 
 ### Added: Multi part templates

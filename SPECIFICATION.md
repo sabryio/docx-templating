@@ -572,6 +572,12 @@ When a path segment does not exist, behavior depends on `MissingValuePolicy`:
 **BR-014: Type Mismatch Errors**  
 Attempting to access a field on a non-object value produces `RenderError::TypeMismatch` with expected vs. actual types.
 
+**BR-015: Comparison Expressions**  
+A condition MAY compare two value expressions with `==`, `!=`, `<`, `<=`, `>`, `>=`: `{% if total > 100 %}`, `{% if status == "open" %}`. The operands may be paths, literals, filtered paths or parenthesized expressions. Equality compares any two values and treats numeric spellings of the same number as equal. Ordering compares two numbers or two strings; any other pairing produces `RenderError::InvalidComparison` naming both types. Comparisons are allowed in conditions only, so a comparison used as text or as a loop iterable produces `RenderError::ExpressionNotSupported`.
+
+**BR-016: Boolean Logic**  
+A condition MAY combine expressions with `and`, `or`, `not` and parentheses: `{% if active and verified %}`, `{% if not (draft or revised) %}`. `not` binds tighter than `and`, and `and` binds tighter than `or`; parentheses override that order. `and` returns false and stops without evaluating its right side when the left side is falsy, and `or` returns true and stops when the left side is truthy, so a comparison that would fail on the skipped side never runs.
+
 ---
 
 ### 3.3 Truthiness Rules

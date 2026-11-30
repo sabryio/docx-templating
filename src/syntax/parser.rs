@@ -6,9 +6,9 @@
 use winnow::{
     Parser,
     ascii::{alpha1, dec_uint, space0, space1},
-    combinator::{alt, delimited, opt, preceded, repeat, separated, terminated},
+    combinator::{alt, delimited, not, opt, peek, preceded, repeat, separated, terminated},
     stream::{LocatingSlice, Location},
-    token::{one_of, take_till, take_until, take_while},
+    token::{any, one_of, take_till, take_until, take_while},
 };
 
 use super::{SyntaxError, ast::*, span::Span};
@@ -103,20 +103,179 @@ fn variable_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
     }))
 }
 
-/// Parse an expression (a path with optional filters, or `not expression`).
+/// Parse an expression, including comparisons and boolean logic.
 fn expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
-    alt((not_expression_parser, filtered_expression_parser)).parse_next(input)
+    or_expression_parser.parse_next(input)
 }
 
-/// Parse `not expression`.
+/// Parse `or` separated expressions, the lowest precedence.
+fn or_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let first = and_expression_parser.parse_next(input)?;
+    let rest: Vec<Expression> = repeat(
+        0..,
+        preceded(delimited(space1, "or", space1), and_expression_parser),
+    )
+    .parse_next(input)?;
+    Ok(fold_logical(first, rest, LogicalOperator::Or))
+}
+
+/// Parse `and` separated expressions.
+fn and_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let first = not_expression_parser.parse_next(input)?;
+    let rest: Vec<Expression> = repeat(
+        0..,
+        preceded(delimited(space1, "and", space1), not_expression_parser),
+    )
+    .parse_next(input)?;
+    Ok(fold_logical(first, rest, LogicalOperator::And))
+}
+
+/// Fold a left associative chain of the same logical operator.
+fn fold_logical(first: Expression, rest: Vec<Expression>, operator: LogicalOperator) -> Expression {
+    rest.into_iter().fold(first, |left, right| {
+        Expression::Logical(LogicalExpression {
+            left: Box::new(left),
+            operator,
+            right: Box::new(right),
+        })
+    })
+}
+
+/// Parse `not expression` or a comparison.
 fn not_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
-    preceded(("not", space1), expression_parser)
-        .map(|expr| Expression::Not(Box::new(expr)))
+    alt((
+        preceded(("not", space1), not_expression_parser)
+            .map(|expr| Expression::Not(Box::new(expr))),
+        comparison_expression_parser,
+    ))
+    .parse_next(input)
+}
+
+/// Parse one comparison or a plain value.
+fn comparison_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let left = value_expression_parser.parse_next(input)?;
+    let rest: Option<(ComparisonOperator, Expression)> = opt((
+        delimited(space0, comparison_operator_parser, space0),
+        value_expression_parser,
+    ))
+    .parse_next(input)?;
+
+    Ok(match rest {
+        Some((operator, right)) => Expression::Comparison(ComparisonExpression {
+            left: Box::new(left),
+            operator,
+            right: Box::new(right),
+        }),
+        None => left,
+    })
+}
+
+/// Parse a comparison operator.
+fn comparison_operator_parser(
+    input: &mut LocatingSlice<&str>,
+) -> winnow::Result<ComparisonOperator> {
+    alt((
+        ">=".map(|_| ComparisonOperator::GreaterEqual),
+        "<=".map(|_| ComparisonOperator::LessEqual),
+        "==".map(|_| ComparisonOperator::Equal),
+        "!=".map(|_| ComparisonOperator::NotEqual),
+        ">".map(|_| ComparisonOperator::Greater),
+        "<".map(|_| ComparisonOperator::Less),
+    ))
+    .parse_next(input)
+}
+
+/// Parse a value: a parenthesized expression, a literal, or a filtered path.
+fn value_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    alt((
+        parenthesized_expression_parser,
+        string_literal_expression_parser,
+        number_literal_expression_parser,
+        filtered_path_expression_parser,
+    ))
+    .parse_next(input)
+}
+
+/// Parse a parenthesized expression: `(expression)`.
+fn parenthesized_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    delimited((space0, '('), expression_parser, (space0, ')')).parse_next(input)
+}
+
+/// Parse a quoted string literal.
+fn string_literal_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    string_literal_parser
+        .map(|text| Expression::Literal(Literal::String(text)))
+        .parse_next(input)
+}
+
+/// Parse a string literal with backslash escapes.
+fn string_literal_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    let quote = one_of(('"', '\'')).parse_next(input)?;
+    let mut text = String::new();
+
+    loop {
+        let segment = take_while(0.., |c: char| c != quote && c != '\\').parse_next(input)?;
+        text.push_str(segment);
+
+        if input.starts_with('\\') {
+            '\\'.parse_next(input)?;
+            let escaped = any.parse_next(input)?;
+            text.push(match escaped {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '\\' => '\\',
+                '"' => '"',
+                '\'' => '\'',
+                other => other,
+            });
+        } else {
+            break;
+        }
+    }
+
+    one_of(quote).parse_next(input)?;
+    Ok(text)
+}
+
+/// Parse a number literal and keep its source spelling.
+///
+/// A number only counts as a literal when it is not the first segment of a
+/// longer path, so `items.0` stays a path while `total > 100` compares against
+/// the number one hundred.
+fn number_literal_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    terminated(
+        number_literal_parser.map(|text| Expression::Literal(Literal::Number(text))),
+        peek(not(take_while(1.., is_path_continuation))),
+    )
+    .parse_next(input)
+}
+
+/// Whether a character continues a path, so a number before it is a path
+/// segment rather than a literal.
+fn is_path_continuation(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '.')
+}
+
+/// Parse a number: `42`, `-1`, `2.5`, `1e3`.
+fn number_literal_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    (
+        opt('-'),
+        take_while(1.., |c: char| c.is_ascii_digit()),
+        opt(('.', take_while(1.., |c: char| c.is_ascii_digit()))),
+        opt((
+            one_of(('e', 'E')),
+            opt(one_of(('+', '-'))),
+            take_while(1.., |c: char| c.is_ascii_digit()),
+        )),
+    )
+        .take()
+        .map(str::to_owned)
         .parse_next(input)
 }
 
 /// Parse a path followed by zero or more `| filter` calls.
-fn filtered_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+fn filtered_path_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
     let value = path_expression_parser.parse_next(input)?;
     let filters: Vec<FilterCall> = repeat(
         0..,
@@ -125,12 +284,32 @@ fn filtered_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result
     .parse_next(input)?;
 
     if filters.is_empty() {
-        Ok(value)
+        Ok(keyword_literal(value))
     } else {
         Ok(Expression::Filter(FilterExpression {
             value: Box::new(value),
             filters,
         }))
+    }
+}
+
+/// Turn a standalone `true`, `false` or `null` path into a literal.
+///
+/// These names stay available as a path when they are part of a longer path or
+/// carry a filter.
+fn keyword_literal(expression: Expression) -> Expression {
+    let Expression::Path(path) = &expression else {
+        return expression;
+    };
+    let [PathSegment::Field(name)] = path.segments.as_slice() else {
+        return expression;
+    };
+
+    match name.as_str() {
+        "true" => Expression::Literal(Literal::Bool(true)),
+        "false" => Expression::Literal(Literal::Bool(false)),
+        "null" => Expression::Literal(Literal::Null),
+        _ => expression,
     }
 }
 
@@ -733,5 +912,187 @@ Upgrade to premium!
     fn snapshot_current_item_in_loop() {
         let nodes = parse("{% for item in items %}{{.}}{% endfor %}").unwrap();
         insta::assert_debug_snapshot!(nodes);
+    }
+
+    fn if_condition(template: &str) -> Expression {
+        let nodes = parse(template).unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => if_node.condition.clone(),
+            other => panic!("Expected If node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_comparison_with_number() {
+        let expression = if_condition("{% if total > 100 %}x{% endif %}");
+        match expression {
+            Expression::Comparison(comparison) => {
+                assert_eq!(comparison.operator, ComparisonOperator::Greater);
+                assert!(matches!(
+                    comparison.left.as_ref(),
+                    Expression::Path(path) if path == &Path::field("total")
+                ));
+                assert!(matches!(
+                    comparison.right.as_ref(),
+                    Expression::Literal(Literal::Number(raw)) if raw == "100"
+                ));
+            }
+            other => panic!("Expected Comparison expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_all_comparison_operators() {
+        for (source, expected) in [
+            ("a == 1", ComparisonOperator::Equal),
+            ("a != 1", ComparisonOperator::NotEqual),
+            ("a < 1", ComparisonOperator::Less),
+            ("a <= 1", ComparisonOperator::LessEqual),
+            ("a > 1", ComparisonOperator::Greater),
+            ("a >= 1", ComparisonOperator::GreaterEqual),
+        ] {
+            let expression = parse_expression(source).unwrap();
+            match expression {
+                Expression::Comparison(comparison) => assert_eq!(comparison.operator, expected),
+                other => panic!("Expected Comparison for {source}, found {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_comparison_with_string_literal() {
+        let expression = if_condition(r#"{% if status == "open" %}x{% endif %}"#);
+        match expression {
+            Expression::Comparison(comparison) => {
+                assert_eq!(comparison.operator, ComparisonOperator::Equal);
+                assert!(matches!(
+                    comparison.right.as_ref(),
+                    Expression::Literal(Literal::String(text)) if text == "open"
+                ));
+            }
+            other => panic!("Expected Comparison expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_string_literal_with_escapes() {
+        let expression = parse_expression(r#""a \"quoted\" value\n""#).unwrap();
+        match expression {
+            Expression::Literal(Literal::String(text)) => {
+                assert_eq!(text, "a \"quoted\" value\n");
+            }
+            other => panic!("Expected String literal, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_boolean_and_null_literals() {
+        for (source, expected) in [
+            ("true", Literal::Bool(true)),
+            ("false", Literal::Bool(false)),
+            ("null", Literal::Null),
+        ] {
+            let expression = parse_expression(source).unwrap();
+            assert!(matches!(expression, Expression::Literal(literal) if literal == expected));
+        }
+    }
+
+    #[test]
+    fn test_parse_negative_and_decimal_numbers() {
+        for source in ["-1", "2.5", "1e3", "1.5E-2"] {
+            let expression = parse_expression(source).unwrap();
+            assert!(
+                matches!(expression, Expression::Literal(Literal::Number(_))),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_keyword_paths_stay_paths_when_they_have_segments() {
+        let expression = parse_expression("true.value").unwrap();
+        assert!(matches!(expression, Expression::Path(_)), "{expression:?}");
+    }
+
+    #[test]
+    fn test_parse_and_expression() {
+        let expression = if_condition("{% if active and verified %}x{% endif %}");
+        match expression {
+            Expression::Logical(logical) => {
+                assert_eq!(logical.operator, LogicalOperator::And);
+                assert!(matches!(logical.left.as_ref(), Expression::Path(_)));
+                assert!(matches!(logical.right.as_ref(), Expression::Path(_)));
+            }
+            other => panic!("Expected Logical expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_and_binds_tighter_than_or() {
+        let expression = parse_expression("a and b or c").unwrap();
+        match expression {
+            Expression::Logical(logical) => {
+                assert_eq!(logical.operator, LogicalOperator::Or);
+                assert!(matches!(
+                    logical.left.as_ref(),
+                    Expression::Logical(inner) if inner.operator == LogicalOperator::And
+                ));
+                assert!(matches!(logical.right.as_ref(), Expression::Path(_)));
+            }
+            other => panic!("Expected Or expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_or_keeps_its_order() {
+        let expression = parse_expression("a or b and c").unwrap();
+        match expression {
+            Expression::Logical(logical) => {
+                assert_eq!(logical.operator, LogicalOperator::Or);
+                assert!(
+                    matches!(logical.right.as_ref(), Expression::Logical(inner) if inner.operator == LogicalOperator::And)
+                );
+            }
+            other => panic!("Expected Or expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parentheses_override_precedence() {
+        let expression = parse_expression("(a or b) and c").unwrap();
+        match expression {
+            Expression::Logical(logical) => {
+                assert_eq!(logical.operator, LogicalOperator::And);
+                assert!(matches!(
+                    logical.left.as_ref(),
+                    Expression::Logical(inner) if inner.operator == LogicalOperator::Or
+                ));
+            }
+            other => panic!("Expected And expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_not_binds_around_a_comparison() {
+        let expression = parse_expression("not total > 100").unwrap();
+        match expression {
+            Expression::Not(inner) => {
+                assert!(matches!(inner.as_ref(), Expression::Comparison(_)));
+            }
+            other => panic!("Expected Not expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_chained_comparisons_are_rejected() {
+        assert!(parse_expression("a < b < c").is_err());
+    }
+
+    #[test]
+    fn test_comparison_inside_a_condition_block() {
+        let nodes = parse("{% if total >= 10 %}yes{% endif %}").unwrap();
+        assert!(
+            matches!(&nodes[0], Node::If(if_node) if matches!(if_node.condition, Expression::Comparison(_)))
+        );
     }
 }

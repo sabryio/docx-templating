@@ -155,7 +155,25 @@ Welcome back, {{user.name}}!
 {% endif %}
 ```
 
-When the condition is true, the tag paragraphs are removed and the body paragraph is kept with variables substituted. When false, all paragraphs in the block are removed — no empty lines are left behind.
+When the condition is true, the tag paragraphs are removed and the body paragraph is kept with variables substituted. When false, all paragraphs in the block are removed - no empty lines are left behind.
+
+#### Comparisons and boolean logic
+
+A condition can compare values and combine the results:
+
+```
+{% if total > 100 %}Approval required.{% endif %}
+{% if status == "paid" %}Receipt attached.{% endif %}
+{% if status != "cancelled" %}Active order.{% endif %}
+{% if quantity <= 0 %}Out of stock.{% endif %}
+{% if active and verified %}Account ready.{% endif %}
+{% if draft or revised %}Needs review.{% endif %}
+{% if not (draft or revised) %}Final.{% endif %}
+```
+
+The operands can be paths, literals, filtered values or parenthesized expressions, so `{% if items | len > 0 %}` and `{% if (total > limit and paid) or approved %}` both work. Equality compares any two values and treats `10` and `10.0` as equal. Ordering works for two numbers or two strings; mixing them reports `RenderError::InvalidComparison` with both types. `not` binds tighter than `and`, and `and` binds tighter than `or`. `and` and `or` short circuit, so the side that cannot change the result is not evaluated.
+
+Comparisons belong in a condition. Using one as text or as a loop iterable reports `RenderError::ExpressionNotSupported` with a hint.
 
 ### Loops
 
