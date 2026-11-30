@@ -11,6 +11,7 @@ repository = "https://github.com/sabryio/docx-templater"
 license = "MIT OR Apache-2.0"
 keywords = ["docx", "template", "document", "generation", "office"]
 categories = ["text-processing", "template-engine"]
+exclude = ["/fuzz", "/.github"]
 
 [package.metadata.docs.rs]
 all-features = true

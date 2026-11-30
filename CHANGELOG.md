@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ **Minimum supported Rust version is 1.89**, declared as `rust-version` and checked in CI.
 - ✅ **Continuous integration added.** GitHub Actions runs format, Clippy with all features and with no default features, the full test suite on Linux and Windows, the documentation build with warnings denied, and the MSRV check.
 - ✅ **Docs.rs metadata added** so the published documentation builds with every feature enabled.
+- ✅ **Fuzz targets added.** `fuzz_document_xml` reads the input as `word/document.xml`, and `fuzz_package_bytes` reads it as a complete package and checks that rendered output stays loadable. A scheduled `Fuzz` workflow runs both, and CI builds them on every change.
 - ✅ **The API is frozen for 1.0.** No breaking changes are planned between this release candidate and `1.0.0`.
 
 ### Changed: Panic free indexing
