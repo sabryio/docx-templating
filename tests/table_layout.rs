@@ -332,11 +332,16 @@ fn loop_wrapping_a_whole_table_reports_a_clear_error() {
   </w:body>
 </w:document>"#;
 
-    let template = common::template_from_source(make_source(doc));
-    let error = template
-        .render(json!({"items": [{"name": "A", "qty": "1"}]}))
-        .expect_err("looping a whole table is not supported");
+    let error = docx_templater::Template::from_source(make_source(doc))
+        .expect_err("looping a whole table must be rejected at load");
 
+    assert!(
+        matches!(
+            error,
+            docx_templater::Error::Placement(docx_templater::BindingError::LoopWrapsTable { .. })
+        ),
+        "expected a typed loop wraps table error, got: {error:?}"
+    );
     let message = error.to_string();
     assert!(
         message.contains("table row"),

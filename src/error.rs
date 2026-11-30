@@ -30,6 +30,14 @@ pub enum Error {
     #[error("template syntax error: {0}")]
     Syntax(#[from] crate::syntax::SyntaxError),
 
+    /// Template placement or binding error.
+    #[error("template placement error: {0}")]
+    Placement(#[from] crate::domain::binding::BindingError),
+
+    /// Render plan error.
+    #[error("render plan error: {0}")]
+    Plan(#[from] crate::domain::plan::PlanError),
+
     /// Template rendering error.
     #[error("template rendering error: {0}")]
     Render(#[from] crate::engine::RenderError),

@@ -598,51 +598,61 @@ fn mixed_open_tag_doc() -> Vec<u8> {
 
 #[test]
 fn inline_loop_reports_unsupported_placement() {
-    use serde_json::json;
+    let error = docx_templater::Template::from_source(make_source(&inline_loop_doc()))
+        .expect_err("an inline loop outside a table row must be rejected at load");
 
-    let template = common::template_from_source(make_source(&inline_loop_doc()));
-    let error = template
-        .render(json!({"tags": ["a", "b"]}))
-        .expect_err("an inline loop cannot be rendered block-wise");
-
+    assert!(
+        matches!(
+            error,
+            docx_templater::Error::Placement(
+                docx_templater::BindingError::UnsupportedInlineLoop { .. }
+            )
+        ),
+        "expected a typed unsupported inline loop error, got: {error:?}"
+    );
     let message = error.to_string();
     assert!(
         message.contains("paragraph"),
-        "the error should say the tag needs its own paragraph, got: {message}"
+        "the error should say where the tag sits, got: {message}"
     );
     assert!(
-        message.contains("{% for %}"),
-        "the error should name the offending tag, got: {message}"
+        message.contains("outside a table row"),
+        "the error should name the unsupported placement, got: {message}"
     );
 }
 
 #[test]
-fn inline_loop_with_empty_array_still_renders() {
-    use serde_json::json;
+fn inline_loop_with_empty_array_is_rejected_at_load() {
+    // The placement is invalid regardless of the data, so the empty array
+    // cannot bypass validation and leave tag text behind.
+    let error = docx_templater::Template::from_source(make_source(&inline_loop_doc()))
+        .expect_err("an inline loop outside a table row must be rejected at load");
 
-    // With no items there is nothing to duplicate: the tag text is erased
-    // in place, which is well defined even when the tags share a paragraph.
-    let template = common::template_from_source(make_source(&inline_loop_doc()));
-    let rendered = template.render(json!({"tags": []})).unwrap();
-    let doc_xml = common::extract_document_xml(&rendered);
-
-    assert!(!doc_xml.contains("{%"), "no loop tags should remain");
-    assert_eq!(
-        doc_xml.matches("Tags: .").count(),
-        1,
-        "surrounding text must survive intact: {doc_xml}"
+    assert!(
+        matches!(
+            error,
+            docx_templater::Error::Placement(
+                docx_templater::BindingError::UnsupportedInlineLoop { .. }
+            )
+        ),
+        "expected a typed unsupported inline loop error, got: {error:?}"
     );
 }
 
 #[test]
 fn loop_tag_sharing_a_paragraph_with_text_reports_unsupported_placement() {
-    use serde_json::json;
+    let error = docx_templater::Template::from_source(make_source(&mixed_open_tag_doc()))
+        .expect_err("a tag sharing its paragraph must be rejected at load");
 
-    let template = common::template_from_source(make_source(&mixed_open_tag_doc()));
-    let error = template
-        .render(json!({"tags": ["a", "b"]}))
-        .expect_err("a tag sharing its paragraph must be rejected");
-
+    assert!(
+        matches!(
+            error,
+            docx_templater::Error::Placement(
+                docx_templater::BindingError::TagSharesContainer { .. }
+            )
+        ),
+        "expected a typed tag shares container error, got: {error:?}"
+    );
     assert!(error.to_string().contains("paragraph"), "got: {error}");
 }
 

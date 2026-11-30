@@ -21,5 +21,5 @@ mod evaluator;
 mod path;
 mod truthiness;
 
-pub(crate) use error::RenderError;
+pub use error::RenderError;
 pub(crate) use evaluator::evaluate;

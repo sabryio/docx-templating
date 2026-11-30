@@ -15,7 +15,7 @@ use std::ops::Range;
 
 use crate::domain::document::projection::{ResolvedSlice, project, text_node_mut};
 use crate::domain::document::{
-    Document, Element, Node, Role, TextNode, empty_row, normalize_element,
+    Document, Element, Node, Role, TextNode, empty_paragraph, empty_row, normalize_element,
 };
 
 /// A child index path from the root of the subtree a plan applies to.
@@ -133,7 +133,8 @@ pub(crate) struct Plan {
 
 /// An error raised while building a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum PlanError {
+#[non_exhaustive]
+pub enum PlanError {
     /// Two edits touch the same range or the same text.
     #[error("overlapping edits: {first} and {second}")]
     OverlappingEdits {
@@ -611,6 +612,7 @@ fn apply_text(
 
     if has_inline_break {
         rebuild_first_run(root, target, fragments, preserve_space, prefix)?;
+        prune_empty_runs(root, target, prefix)?;
         return Ok(());
     }
 
@@ -618,7 +620,86 @@ fn apply_text(
         .iter()
         .map(InlineFragment::as_text)
         .collect::<String>();
-    set_first_text(root, target, &text, preserve_space)
+    set_first_text(root, target, &text, preserve_space)?;
+    prune_empty_runs(root, target, prefix)
+}
+
+/// Remove covered text nodes that became empty, and the runs they leave behind.
+///
+/// A replacement that erases a tag should not leave `<w:t></w:t>` or an empty
+/// run in the document. A paragraph left with no children becomes the
+/// self closing empty paragraph, which is what Word writes for one.
+fn prune_empty_runs(
+    root: &mut Element,
+    target: &TextTarget,
+    prefix: &str,
+) -> Result<(), ApplyError> {
+    let paragraph =
+        root.at_mut(target.paragraph.as_slice())
+            .ok_or_else(|| ApplyError::MissingTarget {
+                path: target.paragraph.as_slice().to_vec(),
+            })?;
+
+    let mut covered: Vec<(&[usize], usize)> = Vec::with_capacity(target.slices.len());
+    for slice in &target.slices {
+        let Some((child_index, run_path)) = slice.element_path.split_last() else {
+            continue;
+        };
+        covered.push((run_path, *child_index));
+    }
+    // Remove later siblings first so earlier indices stay valid.
+    covered.sort_unstable_by(|left, right| right.cmp(left));
+
+    for (run_path, child_index) in covered {
+        prune_one(paragraph, run_path, child_index);
+    }
+
+    let path = target.paragraph.as_slice();
+    let is_empty = root
+        .at(path)
+        .is_some_and(|paragraph| paragraph.children().is_empty());
+    if is_empty
+        && let Some((index, parent_path)) = path.split_last()
+        && let Some(parent) = root.at_mut(parent_path)
+        && *index < parent.children().len()
+    {
+        parent.children_mut()[*index] = Node::Element(empty_paragraph(prefix));
+    }
+    Ok(())
+}
+
+fn prune_one(paragraph: &mut Element, run_path: &[usize], child_index: usize) {
+    let text_is_empty = paragraph
+        .at(run_path)
+        .and_then(|run| run.children().get(child_index))
+        .and_then(Node::as_element)
+        .is_some_and(|text| text.role() == Role::Text && text.text().is_empty());
+    if !text_is_empty {
+        return;
+    }
+
+    if let Some(run) = paragraph.at_mut(run_path)
+        && child_index < run.children().len()
+    {
+        run.children_mut().remove(child_index);
+    }
+
+    let run_is_empty = paragraph.at(run_path).is_some_and(|run| {
+        run.children().iter().all(|node| {
+            node.as_element()
+                .is_some_and(|element| element.role().is_property())
+        })
+    });
+    if !run_is_empty {
+        return;
+    }
+
+    if let Some((run_index, parent_path)) = run_path.split_last()
+        && let Some(parent) = paragraph.at_mut(parent_path)
+        && *run_index < parent.children().len()
+    {
+        parent.children_mut().remove(*run_index);
+    }
 }
 
 /// Write the replacement into the first covered text node.
@@ -716,36 +797,30 @@ fn rebuild_first_run(
     let before = value.get(..slice.start).unwrap_or_default().to_owned();
     let after = value.get(slice.end..).unwrap_or_default().to_owned();
 
-    let mut nodes: Vec<Node> = Vec::new();
-    if !before.is_empty() {
-        nodes.push(Node::Element(text_clone(
-            &text_element,
-            &before,
-            preserve_space,
-        )));
-    }
+    // Merge adjacent text so surrounding literal text stays in the same node
+    // as the first and last segments, the way the previous renderer wrote it.
+    let mut segments: Vec<InlineFragment> = Vec::new();
+    push_text(&mut segments, &before);
     for fragment in fragments {
         match fragment {
-            InlineFragment::Text(text) => {
-                if !text.is_empty() {
-                    nodes.push(Node::Element(text_clone(
-                        &text_element,
-                        text,
-                        preserve_space,
-                    )));
-                }
-            }
-            InlineFragment::LineBreak => nodes.push(Node::Element(break_element(prefix, "br"))),
+            InlineFragment::Text(text) => push_text(&mut segments, text),
+            other => segments.push(other.clone()),
+        }
+    }
+    push_text(&mut segments, &after);
+
+    let mut nodes: Vec<Node> = Vec::with_capacity(segments.len());
+    for segment in segments {
+        match segment {
+            InlineFragment::Text(text) => nodes.push(Node::Element(text_clone(
+                &text_element,
+                &text,
+                preserve_space,
+            ))),
+            InlineFragment::LineBreak => nodes.push(Node::Element(line_break_element(prefix))),
             InlineFragment::Tab => nodes.push(Node::Element(break_element(prefix, "tab"))),
             InlineFragment::ParagraphBreak => {}
         }
-    }
-    if !after.is_empty() {
-        nodes.push(Node::Element(text_clone(
-            &text_element,
-            &after,
-            preserve_space,
-        )));
     }
 
     let mut children = run.children().to_vec();
@@ -758,6 +833,18 @@ fn rebuild_first_run(
     *run.children_mut() = children;
 
     Ok(())
+}
+
+/// Append text to the last segment, merging with an adjacent text segment.
+fn push_text(segments: &mut Vec<InlineFragment>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(InlineFragment::Text(existing)) = segments.last_mut() {
+        existing.push_str(text);
+    } else {
+        segments.push(InlineFragment::Text(text.to_owned()));
+    }
 }
 
 fn text_clone(template: &Element, text: &str, preserve_space: bool) -> Element {
@@ -776,6 +863,15 @@ fn break_element(prefix: &str, local: &str) -> Element {
     )
 }
 
+/// A soft line break, spelled the way Word writes one.
+fn line_break_element(prefix: &str) -> Element {
+    Element::self_closing(
+        format!("{prefix}:br"),
+        Role::Opaque,
+        format!("<{prefix}:br {prefix}:type=\"textWrapping\"/>").into_bytes(),
+    )
+}
+
 fn has_edge_whitespace(text: &str) -> bool {
     text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace)
 }
@@ -785,11 +881,12 @@ fn split_at_newlines(root: &mut Element, paragraph: &NodePath) -> Result<(), App
     let path = paragraph.as_slice().to_vec();
     let parent_path = &path[..path.len().saturating_sub(1)];
     let index = path.last().copied().unwrap_or(0);
+    let mut current = index;
 
     loop {
         let element = root
             .at(parent_path)
-            .and_then(|parent| parent.children().get(index))
+            .and_then(|parent| parent.children().get(current))
             .and_then(Node::as_element)
             .ok_or_else(|| ApplyError::MissingTarget { path: path.clone() })?;
 
@@ -815,7 +912,7 @@ fn split_at_newlines(root: &mut Element, paragraph: &NodePath) -> Result<(), App
                 .ok_or_else(|| ApplyError::MissingTarget { path: path.clone() })?;
             let element = parent
                 .children_mut()
-                .get_mut(index)
+                .get_mut(current)
                 .and_then(Node::as_element_mut)
                 .ok_or_else(|| ApplyError::MissingTarget { path: path.clone() })?;
             split_paragraph(
@@ -831,8 +928,9 @@ fn split_at_newlines(root: &mut Element, paragraph: &NodePath) -> Result<(), App
             .at_mut(parent_path)
             .ok_or_else(|| ApplyError::MissingTarget { path: path.clone() })?;
         let mut children = parent.children().to_vec();
-        children.insert(index + 1, Node::Element(tail));
+        children.insert(current + 1, Node::Element(tail));
         *parent.children_mut() = children;
+        current += 1;
     }
 
     Ok(())

@@ -46,6 +46,18 @@ pub(crate) enum ParseError {
     },
 }
 
+impl ParseError {
+    /// The part the error refers to.
+    pub(crate) fn part(&self) -> &str {
+        match self {
+            ParseError::UnsupportedEncoding { part, .. }
+            | ParseError::Malformed { part, .. }
+            | ParseError::NoRoot { part }
+            | ParseError::MultipleRoots { part } => part,
+        }
+    }
+}
+
 /// Parse a part into the domain document tree.
 ///
 /// Every byte of the input is retained, either on the prolog, on the epilogue,

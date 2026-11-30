@@ -206,8 +206,12 @@ pub(crate) struct BoundTemplate {
 }
 
 /// An error raised while binding.
+///
+/// Every variant names the part and the block it came from, so a caller can
+/// match the cause without parsing the message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum BindingError {
+#[non_exhaustive]
+pub enum BindingError {
     /// The template syntax could not be parsed.
     #[error("template syntax error in {part}: {message}")]
     Syntax {
@@ -251,7 +255,7 @@ pub(crate) enum BindingError {
     },
 
     /// A loop body wraps a whole table.
-    #[error("loop in {part} wraps a whole table at {span:?}")]
+    #[error("loop in {part} wraps a whole table at {span:?}; loop over a table row instead")]
     LoopWrapsTable {
         /// The part name.
         part: String,
@@ -309,6 +313,24 @@ pub(crate) enum BindingError {
         /// The closing tag range.
         close: TextSpan,
     },
+}
+
+impl BindingError {
+    /// The part the error refers to.
+    pub(crate) fn part(&self) -> &str {
+        match self {
+            BindingError::Syntax { part, .. }
+            | BindingError::TemplateInOpaqueElement { part, .. }
+            | BindingError::TagSharesContainer { part, .. }
+            | BindingError::BodyCrossesContainer { part, .. }
+            | BindingError::LoopWrapsTable { part, .. }
+            | BindingError::UnsupportedInlineLoop { part, .. }
+            | BindingError::MultipleTagsInBlock { part, .. }
+            | BindingError::UnclosedBlock { part, .. }
+            | BindingError::UnexpectedTag { part, .. }
+            | BindingError::MismatchedBlock { part, .. } => part,
+        }
+    }
 }
 
 impl BoundTemplate {

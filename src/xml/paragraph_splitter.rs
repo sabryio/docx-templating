@@ -17,6 +17,9 @@
 //! The target paragraph is then replaced by N reconstructed paragraphs using
 //! the collected structural pieces.
 
+// The old pipeline is unused since T009 and is removed in T011.
+#![allow(dead_code)]
+
 use crate::xml::XmlError;
 use crate::xml::names::is_w_element;
 use quick_xml::events::Event;

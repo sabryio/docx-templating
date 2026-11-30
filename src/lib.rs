@@ -78,6 +78,8 @@ pub mod xml;
 
 // Public re-exports
 pub use context::Context;
+pub use domain::binding::BindingError;
+pub use domain::plan::PlanError;
 pub use error::{Error, Result};
 pub use options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 pub use rendered::RenderedDocument;

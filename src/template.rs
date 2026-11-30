@@ -1,14 +1,16 @@
 //! Template loading and rendering orchestration.
 
+use crate::Result;
+use crate::adapters::docx::{parse_part, serialize};
 use crate::context::Context;
 use crate::docx::parts::DOCUMENT;
-use crate::engine::evaluate_to_plan;
+use crate::domain::binding::{BoundTemplate, bind};
+use crate::domain::document::Document;
+use crate::domain::engine::{RenderError, evaluate};
+use crate::domain::plan::apply;
 use crate::options::TemplateOptions;
 use crate::package::{PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter};
 use crate::rendered::RenderedDocument;
-use crate::syntax::ast::Node;
-use crate::xml::text_plane::{TextPlane, extract_text_plane};
-use crate::{Result, syntax};
 use std::io::Read;
 use std::path::Path;
 
@@ -33,8 +35,8 @@ use std::path::Path;
 pub struct Template<S: PackageSource> {
     source: S,
     options: TemplateOptions,
-    ast: Vec<Node>,
-    text_plane: TextPlane,
+    document: Document,
+    bound: BoundTemplate,
 }
 
 impl<S: PackageSource + std::fmt::Debug> std::fmt::Debug for Template<S> {
@@ -42,7 +44,8 @@ impl<S: PackageSource + std::fmt::Debug> std::fmt::Debug for Template<S> {
         f.debug_struct("Template")
             .field("source", &self.source)
             .field("options", &self.options)
-            .field("ast_nodes", &self.ast.len())
+            .field("paragraphs", &self.bound.paragraphs().len())
+            .field("blocks", &self.bound.blocks().len())
             .finish()
     }
 }
@@ -96,9 +99,8 @@ impl<S: PackageSource> Template<S> {
     /// This is the main initialization path. It:
     /// 1. Validates the package structure
     /// 2. Reads word/document.xml
-    /// 3. Extracts the text plane
-    /// 4. Parses template syntax
-    /// 5. Validates the AST
+    /// 3. Parses the part into the document tree
+    /// 4. Binds the template syntax to the tree
     pub fn from_source(source: S) -> Result<Self> {
         // Validate package structure
         let part_names = source.part_names()?;
@@ -109,19 +111,15 @@ impl<S: PackageSource> Template<S> {
             crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_string())
         })?;
 
-        // Extract text plane for character-to-node mapping
-        let text_plane = extract_text_plane(&doc_xml)?;
-
-        // Parse template syntax from logical text
-        let logical_text = &text_plane.text;
-
-        let ast = syntax::parse_template(logical_text)?;
+        // Parse the part into a lossless tree, then bind the template syntax.
+        let document = parse_part(&doc_xml, DOCUMENT).map_err(crate::xml::XmlError::from)?;
+        let bound = bind(&document, DOCUMENT)?;
 
         Ok(Self {
             source,
             options: TemplateOptions::default(),
-            ast,
-            text_plane,
+            document,
+            bound,
         })
     }
 
@@ -158,21 +156,19 @@ impl<S: PackageSource> Template<S> {
     pub fn render(&self, context: impl Into<Context>) -> Result<RenderedDocument> {
         let context = context.into();
 
-        // Evaluate AST to produce render plan
-        let plan = evaluate_to_plan(
-            &self.ast,
-            &context,
-            &self.options,
-            DOCUMENT,
-            &self.text_plane,
-        )?;
+        // Evaluate the bound template into a resolved plan.
+        let plan = evaluate(&self.document, &self.bound, &context, &self.options)?;
 
-        // Apply plan to XML using render layer
-        let original_xml = self.source.read_part(DOCUMENT)?.ok_or_else(|| {
-            crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_string())
-        })?;
-        let modified_xml =
-            crate::render::render_part(&original_xml, &plan, &self.text_plane, &self.options)?;
+        // Apply the plan to a copy of the tree, then serialize the rendered part.
+        let root = apply(self.document.root(), &plan, self.document.word_prefix())
+            .map_err(RenderError::from)?;
+        let rendered_document = Document::new(
+            self.document.prolog().to_vec(),
+            root,
+            self.document.epilogue().to_vec(),
+            self.document.word_prefix().to_owned(),
+        );
+        let modified_xml = serialize(&rendered_document);
 
         // Create output package
         let mut output_bytes = Vec::new();
@@ -238,7 +234,9 @@ mod tests {
     #[test]
     fn from_source_parses_ast() {
         let template = make_test_template("Hello {{name}}!");
-        assert_eq!(template.ast.len(), 3); // Text, Variable, Text
+        let inline = template.bound.inline();
+        assert_eq!(inline.len(), 1);
+        assert_eq!(inline[0].nodes.len(), 3); // Text, Variable, Text
     }
 
     #[test]

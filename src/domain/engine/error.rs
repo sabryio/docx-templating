@@ -93,3 +93,17 @@ pub enum RenderError {
         message: String,
     },
 }
+
+impl From<crate::domain::plan::ApplyError> for RenderError {
+    fn from(error: crate::domain::plan::ApplyError) -> Self {
+        match error {
+            crate::domain::plan::ApplyError::MissingTarget { path }
+            | crate::domain::plan::ApplyError::MissingSlice { path } => {
+                RenderError::InvalidPlanTarget { path }
+            }
+            other => RenderError::InvalidPlan {
+                message: other.to_string(),
+            },
+        }
+    }
+}
