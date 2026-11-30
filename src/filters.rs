@@ -514,7 +514,12 @@ fn timezone(value: &Value, argument: Option<&str>) -> Result<Value, FilterError>
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use serde_json::json;

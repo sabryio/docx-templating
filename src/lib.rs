@@ -105,7 +105,8 @@
     missing_debug_implementations,
     clippy::expect_used,
     clippy::unwrap_used,
-    clippy::panic
+    clippy::panic,
+    clippy::indexing_slicing
 )]
 
 // Public modules

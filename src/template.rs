@@ -447,7 +447,7 @@ pub fn render(path: impl AsRef<Path>, context: impl IntoContext) -> Result<Rende
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
     use super::*;
     use crate::package::InMemoryPackageSource;

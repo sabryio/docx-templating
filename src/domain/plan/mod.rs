@@ -209,10 +209,18 @@ fn apply_in_place(
     bookmarks: &mut BookmarkCounter,
 ) -> Result<(), ApplyError> {
     let mut order: Vec<usize> = (0..plan.edits.len()).collect();
-    order.sort_by(|left, right| key(&plan.edits[*right]).cmp(&key(&plan.edits[*left])));
+    order.sort_by(|left, right| {
+        plan.edits
+            .get(*right)
+            .map(key)
+            .cmp(&plan.edits.get(*left).map(key))
+    });
 
     for index in order {
-        match &plan.edits[index] {
+        let Some(edit) = plan.edits.get(index) else {
+            continue;
+        };
+        match edit {
             Edit::ReplaceText {
                 target,
                 fragments,
@@ -356,15 +364,22 @@ fn check_overlaps(edits: &[Edit]) -> Result<(), PlanError> {
         };
         let paragraph = target.paragraph.as_slice();
         for level in 0..paragraph.len() {
-            let Some(ranges) = block_ranges.get(&paragraph[..level]) else {
+            let Some(prefix) = paragraph.get(..level) else {
                 continue;
             };
-            let position = paragraph[level];
+            let Some(ranges) = block_ranges.get(prefix) else {
+                continue;
+            };
+            let Some(&position) = paragraph.get(level) else {
+                continue;
+            };
             let after = ranges.partition_point(|(start, _, _)| *start <= position);
             if after == 0 {
                 continue;
             }
-            let (_, end, other) = ranges[after - 1];
+            let Some(&(_, end, other)) = ranges.get(after - 1) else {
+                continue;
+            };
             if position < end && other != index {
                 return Err(overlapping(edits, other, index));
             }
@@ -394,9 +409,14 @@ fn reject_first_overlap(ranges: &[(usize, usize, usize)], edits: &[Edit]) -> Res
 }
 
 fn overlapping(edits: &[Edit], first: usize, second: usize) -> PlanError {
+    let describe_at = |index: usize| {
+        edits
+            .get(index)
+            .map_or_else(|| "unknown edit".to_owned(), describe)
+    };
     PlanError::OverlappingEdits {
-        first: describe(&edits[first]),
-        second: describe(&edits[second]),
+        first: describe_at(first),
+        second: describe_at(second),
     }
 }
 
@@ -574,7 +594,9 @@ fn repeat(
         }
     }
 
-    let insert_at = selected[0];
+    let Some(insert_at) = selected.first().copied() else {
+        return Ok(());
+    };
     let last_row = if unit == Unit::Rows && output.is_empty() {
         selected
             .last()
@@ -684,9 +706,9 @@ fn prune_empty_runs(
     if is_empty
         && let Some((index, parent_path)) = path.split_last()
         && let Some(parent) = root.at_mut(parent_path)
-        && *index < parent.children().len()
+        && let Some(slot) = parent.children_mut().get_mut(*index)
     {
-        parent.children_mut()[*index] = Node::Element(empty_paragraph(prefix));
+        *slot = Node::Element(empty_paragraph(prefix));
     }
     Ok(())
 }
@@ -737,7 +759,12 @@ fn set_first_text(
             .ok_or_else(|| ApplyError::MissingTarget {
                 path: target.paragraph.as_slice().to_vec(),
             })?;
-    let slice = &target.slices[0];
+    let slice = target
+        .slices
+        .first()
+        .ok_or_else(|| ApplyError::MissingSlice {
+            path: target.paragraph.as_slice().to_vec(),
+        })?;
     let node =
         text_node_mut(paragraph, &slice.element_path, slice.node_index).ok_or_else(|| {
             ApplyError::MissingSlice {
@@ -762,7 +789,7 @@ fn clear_other_slices(root: &mut Element, target: &TextTarget) -> Result<(), App
                 path: target.paragraph.as_slice().to_vec(),
             })?;
 
-    for slice in &target.slices[1..] {
+    for slice in target.slices.iter().skip(1) {
         let node =
             text_node_mut(paragraph, &slice.element_path, slice.node_index).ok_or_else(|| {
                 ApplyError::MissingSlice {
@@ -791,7 +818,11 @@ fn rebuild_first_run(
             .ok_or_else(|| ApplyError::MissingTarget {
                 path: target.paragraph.as_slice().to_vec(),
             })?;
-    let slice = &target.slices[0];
+    let Some(slice) = target.slices.first() else {
+        return Err(ApplyError::MissingSlice {
+            path: target.paragraph.as_slice().to_vec(),
+        });
+    };
     let Some((child_index, run_path)) = slice.element_path.split_last() else {
         return Err(ApplyError::MissingSlice {
             path: target.paragraph.as_slice().to_vec(),
@@ -902,7 +933,7 @@ fn has_edge_whitespace(text: &str) -> bool {
 /// Split the paragraph at every newline in its projected text.
 fn split_at_newlines(root: &mut Element, paragraph: &NodePath) -> Result<(), ApplyError> {
     let path = paragraph.as_slice().to_vec();
-    let parent_path = &path[..path.len().saturating_sub(1)];
+    let parent_path = path.split_last().map_or(&[][..], |(_, parent)| parent);
     let index = path.last().copied().unwrap_or(0);
     let mut current = index;
 
@@ -1124,7 +1155,12 @@ pub(crate) fn normalize(root: &mut Element, document: &Document) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use crate::domain::document::TextNode;

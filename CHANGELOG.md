@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: Panic free indexing
+
+- ✅ **The library no longer indexes or slices directly.** `clippy::indexing_slicing` is denied, so every direct index and slice on a collection or string was replaced with a checked access that reports an error or skips the entry. The parsing, binding, placement, plan and DOCX adapter code all follow the rule.
+- **Tests:** the full suite passes unchanged. Test modules opt out of the lint explicitly, because panicking on an out of range index is fine in a test.
+
 ### Added: Else if chains
 
 - ✅ **`{% elif %}` branches.** `{% if status == "open" %}Open{% elif status == "pending" %}Pending{% else %}Unknown{% endif %}` now works. Conditions run in order and the first true branch wins.

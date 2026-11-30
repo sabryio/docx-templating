@@ -427,9 +427,10 @@ impl BoundTemplate {
         paragraph: usize,
         span: &TextSpan,
     ) -> Result<Vec<ResolvedSlice>, ProjectionError> {
-        self.paragraphs[paragraph]
-            .projection
-            .resolve(span.start, span.end)
+        match self.paragraphs.get(paragraph) {
+            Some(paragraph) => paragraph.projection.resolve(span.start, span.end),
+            None => Ok(Vec::new()),
+        }
     }
 }
 
@@ -507,8 +508,12 @@ fn classify_paragraph(
         message: format!("unclosed block tag at byte {}", text_start + lead + offset),
     })?;
 
-    if tags.len() == 1 && tags[0].start == 0 && tags[0].end == trimmed.len() {
-        let tag = parse_tag(&tags[0], trimmed, text_start + lead, part)?;
+    if let Some(tag_range) = tags.first()
+        && tags.len() == 1
+        && tag_range.start == 0
+        && tag_range.end == trimmed.len()
+    {
+        let tag = parse_tag(tag_range, trimmed, text_start + lead, part)?;
         return Ok(ParagraphClass::Tag(tag));
     }
 
@@ -519,26 +524,28 @@ fn classify_paragraph(
                 .iter()
                 .map(|tag| text_start + lead + tag.start..text_start + lead + tag.end)
                 .collect();
-            match absolute.len() {
-                0 => Err(BindingError::Syntax {
+            match absolute.as_slice() {
+                [] => Err(BindingError::Syntax {
                     part: part.to_owned(),
                     message: format!("in paragraph {path:?}: {message}"),
                 }),
-                1 => {
+                [first] => {
                     // A single structural tag with other text around it. If the
                     // tag itself is unknown the parser message is the real cause.
-                    parse_tag(&tags[0], trimmed, text_start + lead, part)?;
+                    if let Some(tag_range) = tags.first() {
+                        parse_tag(tag_range, trimmed, text_start + lead, part)?;
+                    }
                     Err(BindingError::TagSharesContainer {
                         part: part.to_owned(),
                         container: "paragraph",
-                        span: absolute[0].clone(),
+                        span: first.clone(),
                     })
                 }
-                _ => Err(BindingError::MultipleTagsInBlock {
+                [first, second, ..] => Err(BindingError::MultipleTagsInBlock {
                     part: part.to_owned(),
                     path: path.to_vec(),
-                    first: absolute[0].clone(),
-                    second: absolute[1].clone(),
+                    first: first.clone(),
+                    second: second.clone(),
                 }),
             }
         }
@@ -555,7 +562,9 @@ fn marker_sites(
     // A row is a marker row when its whole text is one block tag.
     let mut row_tags: Vec<Option<(Tag, TextSpan, usize)>> = vec![None; rows.len()];
     for (index, row) in rows.iter().enumerate() {
-        let row_text = &text[row.text_start..row.text_end];
+        let Some(row_text) = text.get(row.text_start..row.text_end) else {
+            continue;
+        };
         let trimmed = row_text.trim();
         if trimmed.is_empty() {
             continue;
@@ -568,11 +577,14 @@ fn marker_sites(
                 row.text_start + lead + offset
             ),
         })?;
-        if tags.len() != 1 || tags[0].start != 0 || tags[0].end != trimmed.len() {
+        let Some(tag_range) = tags.first() else {
+            continue;
+        };
+        if tags.len() != 1 || tag_range.start != 0 || tag_range.end != trimmed.len() {
             continue;
         }
         let start = row.text_start + lead;
-        let tag = parse_tag(&tags[0], trimmed, start, part)?;
+        let tag = parse_tag(tag_range, trimmed, start, part)?;
         let span = start..start + trimmed.len();
         let paragraph = paragraphs
             .iter()
@@ -586,7 +598,9 @@ fn marker_sites(
                 part: part.to_owned(),
                 message: format!("marker row at byte {start} has no paragraph"),
             })?;
-        row_tags[index] = Some((tag, span, paragraph));
+        if let Some(slot) = row_tags.get_mut(index) {
+            *slot = Some((tag, span, paragraph));
+        }
     }
 
     let mut emitted_rows = vec![false; rows.len()];
@@ -594,11 +608,17 @@ fn marker_sites(
 
     for (index, paragraph) in paragraphs.iter().enumerate() {
         if let Some(row_index) = paragraph.enclosing_row
-            && let Some((tag, span, marker_paragraph)) = &row_tags[row_index]
+            && let Some((tag, span, marker_paragraph)) =
+                row_tags.get(row_index).and_then(Option::as_ref)
         {
-            if *marker_paragraph == index && !emitted_rows[row_index] {
-                emitted_rows[row_index] = true;
-                let row = &rows[row_index];
+            let emitted = emitted_rows.get(row_index).copied().unwrap_or(true);
+            let Some(row) = rows.get(row_index) else {
+                continue;
+            };
+            if *marker_paragraph == index && !emitted {
+                if let Some(flag) = emitted_rows.get_mut(row_index) {
+                    *flag = true;
+                }
                 sites.push(TagSite {
                     paragraph: index,
                     path: row.path.clone(),
@@ -828,13 +848,17 @@ fn collect_inline(
 ) -> Result<Vec<InlineContent>, BindingError> {
     let mut marker_paragraphs = vec![false; paragraphs.len()];
     for site in sites {
-        marker_paragraphs[site.paragraph] = true;
+        if let Some(flag) = marker_paragraphs.get_mut(site.paragraph) {
+            *flag = true;
+        }
         if let Scope::Rows(_) = site.scope
             && let Some(row_index) = rows.iter().position(|row| row.path == site.path)
         {
             for (index, paragraph) in paragraphs.iter().enumerate() {
-                if paragraph.enclosing_row == Some(row_index) {
-                    marker_paragraphs[index] = true;
+                if paragraph.enclosing_row == Some(row_index)
+                    && let Some(flag) = marker_paragraphs.get_mut(index)
+                {
+                    *flag = true;
                 }
             }
         }
@@ -842,7 +866,7 @@ fn collect_inline(
 
     let mut inline = Vec::new();
     for (index, paragraph) in paragraphs.iter().enumerate() {
-        if marker_paragraphs[index] {
+        if marker_paragraphs.get(index).copied().unwrap_or(false) {
             continue;
         }
         let text = paragraph.text();
@@ -1152,8 +1176,9 @@ impl Collector {
 
         if let Some(index) = row_index
             && element.role() == Role::Row
+            && let Some(row) = self.rows.get_mut(index)
         {
-            self.rows[index].text_end = self.text.len();
+            row.text_end = self.text.len();
         }
     }
 }
@@ -1166,7 +1191,12 @@ fn is_skipped_opaque(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use crate::domain::document::TextNode;

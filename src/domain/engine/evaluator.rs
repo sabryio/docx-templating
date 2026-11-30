@@ -156,7 +156,7 @@ impl<'a> EvalScope<'a> {
                 if path.segments.len() == 1 {
                     return Ok(Some(Resolved::Borrowed(item.value)));
                 }
-                let tail = Path::new(path.segments[1..].to_vec());
+                let tail = Path::new(path.segments.get(1..).unwrap_or_default().to_vec());
                 return resolve_path(item.value, &tail).map(|value| value.map(Resolved::Borrowed));
             }
         }
@@ -272,10 +272,11 @@ impl Frame<'_> {
                 if rest.is_empty() {
                     return Some(Vec::new());
                 }
-                let index = logical_index(container, *unit, rest[0]).checked_sub(*body_start)?;
+                let first = *rest.first()?;
+                let index = logical_index(container, *unit, first).checked_sub(*body_start)?;
                 let mut out = Vec::with_capacity(rest.len());
                 out.push(index);
-                out.extend_from_slice(&rest[1..]);
+                out.extend_from_slice(rest.get(1..).unwrap_or_default());
                 Some(out)
             }
         }
@@ -367,7 +368,9 @@ impl<'a> Evaluator<'a> {
             .collect();
 
         for content in self.bound.inline() {
-            let paragraph = &self.bound.paragraphs()[content.paragraph];
+            let Some(paragraph) = self.bound.paragraphs().get(content.paragraph) else {
+                continue;
+            };
             let range = paragraph.text_start..paragraph.text_end;
             if !within(&span, &range) {
                 continue;
@@ -542,12 +545,14 @@ impl<'a> Evaluator<'a> {
                         .unwrap_or(block.close.span.start)
             }
             Some(branch) if branch <= block.elif_sites.len() => {
-                let site = &block.elif_sites[branch - 1];
                 let end = boundaries
                     .get(branch)
                     .copied()
                     .unwrap_or(block.close.span.start);
-                site.span.end..end
+                block
+                    .elif_sites
+                    .get(branch - 1)
+                    .map_or(0..0, |site| site.span.end..end)
             }
             Some(_) => block
                 .else_site
@@ -600,7 +605,9 @@ impl<'a> Evaluator<'a> {
             let mut edits = Vec::new();
 
             for content in self.bound.inline() {
-                let paragraph = &self.bound.paragraphs()[content.paragraph];
+                let Some(paragraph) = self.bound.paragraphs().get(content.paragraph) else {
+                    continue;
+                };
                 let range = paragraph.text_start..paragraph.text_end;
                 if !within(&row.text_span, &range) {
                     continue;
@@ -1140,7 +1147,11 @@ impl<'a> Evaluator<'a> {
         fragments: Vec<InlineFragment>,
         frame: &Frame<'_>,
     ) -> Result<Edit, RenderError> {
-        let paragraph = &self.bound.paragraphs()[content.paragraph];
+        let paragraph = self
+            .bound
+            .paragraphs()
+            .get(content.paragraph)
+            .ok_or_else(|| self.invalid("inline content belongs to no paragraph"))?;
         let slices =
             paragraph
                 .projection
@@ -1397,7 +1408,9 @@ fn find_special_rows(bound: &BoundTemplate) -> Vec<SpecialRow> {
     let mut rows: Vec<Option<SpecialRow>> = vec![None; bound.rows().len()];
 
     for content in bound.inline() {
-        let paragraph = &bound.paragraphs()[content.paragraph];
+        let Some(paragraph) = bound.paragraphs().get(content.paragraph) else {
+            continue;
+        };
         let Some(row_index) = paragraph.enclosing_row else {
             continue;
         };
@@ -1405,7 +1418,9 @@ fn find_special_rows(bound: &BoundTemplate) -> Vec<SpecialRow> {
             let AstNode::For(for_node) = node else {
                 continue;
             };
-            let row = &bound.rows()[row_index];
+            let Some(row) = bound.rows().get(row_index) else {
+                continue;
+            };
             let candidate = SpecialRow {
                 row_index: row.path.last().copied().unwrap_or(0),
                 table_path: row.table_path.clone(),
@@ -1418,9 +1433,12 @@ fn find_special_rows(bound: &BoundTemplate) -> Vec<SpecialRow> {
                     order: paragraph.text_start + for_node.span.start,
                 },
             };
-            match &rows[row_index] {
-                Some(existing) if existing.driver.order <= candidate.driver.order => {}
-                _ => rows[row_index] = Some(candidate),
+            let keep_existing = matches!(
+                rows.get(row_index),
+                Some(Some(existing)) if existing.driver.order <= candidate.driver.order
+            );
+            if !keep_existing && let Some(slot) = rows.get_mut(row_index) {
+                *slot = Some(candidate);
             }
         }
     }
@@ -1492,31 +1510,43 @@ fn split_lines(text: &str) -> Vec<&str> {
     let mut index = 0;
 
     while index < bytes.len() {
-        match bytes[index] {
-            b'\r' => {
-                segments.push(&text[start..index]);
+        match bytes.get(index) {
+            Some(&b'\r') => {
+                if let Some(segment) = text.get(start..index) {
+                    segments.push(segment);
+                }
                 index += 1;
-                if index < bytes.len() && bytes[index] == b'\n' {
+                if bytes.get(index) == Some(&b'\n') {
                     index += 1;
                 }
                 start = index;
             }
-            b'\n' => {
-                segments.push(&text[start..index]);
+            Some(&b'\n') => {
+                if let Some(segment) = text.get(start..index) {
+                    segments.push(segment);
+                }
                 index += 1;
                 start = index;
             }
-            _ => index += 1,
+            Some(_) => index += 1,
+            None => break,
         }
     }
 
-    segments.push(&text[start..]);
+    if let Some(segment) = text.get(start..) {
+        segments.push(segment);
+    }
     segments
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use crate::domain::binding::bind;

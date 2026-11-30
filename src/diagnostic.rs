@@ -259,7 +259,7 @@ impl View {
                     .iter()
                     .position(|line| line.span.end == span.start && !line.span.is_empty())
             })?;
-        let line = &self.lines[index];
+        let line = self.lines.get(index)?;
         let offset = span.start.checked_sub(line.span.start)?;
         let before = line.text.get(..offset)?;
         let remaining = line.text.len().saturating_sub(offset);
@@ -462,7 +462,12 @@ impl Detail {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
 

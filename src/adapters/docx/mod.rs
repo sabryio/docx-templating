@@ -312,14 +312,14 @@ fn check_encoding(input: &[u8], part: &str) -> Result<(), ParseError> {
     }
 
     let head_len = input.len().min(256);
-    let head = String::from_utf8_lossy(&input[..head_len]);
+    let head = String::from_utf8_lossy(input.get(..head_len).unwrap_or(input));
     if let Some(decl) = head.find("encoding") {
-        let rest = &head[decl + "encoding".len()..];
+        let rest = head.get(decl + "encoding".len()..).unwrap_or("");
         if let Some(open) = rest.find(['"', '\'']) {
-            let quote = rest.as_bytes()[open] as char;
-            let tail = &rest[open + 1..];
+            let quote = rest.as_bytes().get(open).copied().unwrap_or(b'"') as char;
+            let tail = rest.get(open + 1..).unwrap_or("");
             if let Some(close) = tail.find(quote) {
-                let label = &tail[..close];
+                let label = tail.get(..close).unwrap_or("");
                 if !label.eq_ignore_ascii_case("utf-8") && !label.eq_ignore_ascii_case("utf8") {
                     return Err(ParseError::UnsupportedEncoding {
                         part: part.to_owned(),
@@ -376,9 +376,9 @@ fn write_start_tag(element: &Element, out: &mut Vec<u8>) {
 
     match raw.iter().rposition(|byte| *byte == b'>') {
         Some(position) => {
-            out.extend_from_slice(&raw[..position]);
+            out.extend_from_slice(raw.get(..position).unwrap_or_default());
             out.extend_from_slice(b" xml:space=\"preserve\"");
-            out.extend_from_slice(&raw[position..]);
+            out.extend_from_slice(raw.get(position..).unwrap_or_default());
         }
         None => out.extend_from_slice(raw),
     }
@@ -407,7 +407,12 @@ fn escape_into(value: &str, out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use crate::domain::document::Role;

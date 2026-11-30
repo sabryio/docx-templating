@@ -279,7 +279,14 @@ fn classify_inline(
     bound: &BoundTemplate,
     content: &InlineContent,
 ) -> Result<Vec<Placement>, BindingError> {
-    let paragraph = &bound.paragraphs()[content.paragraph];
+    let paragraph =
+        bound
+            .paragraphs()
+            .get(content.paragraph)
+            .ok_or_else(|| BindingError::Syntax {
+                part: bound.part().to_owned(),
+                message: "inline content belongs to no paragraph".to_owned(),
+            })?;
     let text = paragraph.text();
     let mut placements = Vec::new();
 
@@ -310,7 +317,13 @@ fn classify_inline(
                         path: paragraph.path.clone(),
                     });
                 };
-                let row = &bound.rows()[row_index];
+                let row = bound
+                    .rows()
+                    .get(row_index)
+                    .ok_or_else(|| BindingError::Syntax {
+                        part: bound.part().to_owned(),
+                        message: "inline loop has no row".to_owned(),
+                    })?;
                 let tags = inline_tag_ranges(text, for_node.span.start, for_node.span.end)
                     .ok_or_else(|| BindingError::Syntax {
                         part: bound.part().to_owned(),
@@ -396,17 +409,25 @@ fn inline_tag_ranges(text: &str, start: usize, end: usize) -> Option<TagRanges> 
         }
     }
 
+    let open = tags.first()?.clone();
+    let close = tags.last()?.clone();
+
     Some(TagRanges {
-        open: tags[0].clone(),
+        open,
         elif_tags,
         else_tag,
-        close: tags[tags.len() - 1].clone(),
+        close,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::*;
     use crate::domain::binding::bind;
