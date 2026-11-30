@@ -5,12 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-11-30
+
+### Stable release
+
+The first stable release. The public API is unchanged from `1.0.0-rc.1`; this version adds documentation, benchmarks and two packaging fixes:
+
+- Loop metadata (`@index`, `@first`, `@last`) and the named loop variable are now documented.
+- A Criterion benchmark suite and a Performance section with measured numbers.
+- The published crate no longer ships the fixture generators, so crates.io no longer advertises `cargo install` for a library.
 
 ### Fixed: the published crate no longer ships binaries
 
 - ✅ **No `cargo install` for a library.** crates.io advertises `cargo install docx-templating` because the package declared two binary targets, `gen-fixtures` and `gen-examples`. Both moved to a private `xtask` package with `publish = false`, so the published crate now has one library target and no others. Run them with `cargo xtask gen-fixtures` and `cargo xtask gen-examples` from the repository root.
-- **Packaging:** `xtask/` is excluded from the published package, and the fuzz crate is excluded from the workspace. This takes effect on crates.io with the next release, because `1.0.0-rc.1` is immutable.
+- **Packaging:** `xtask/` is excluded from the published package, and the fuzz crate is excluded from the workspace. This takes effect with this release, because `1.0.0-rc.1` is immutable.
 
 ### Added: benchmarks
 

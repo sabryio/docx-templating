@@ -4,11 +4,11 @@
 
 A Rust library for generating Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops.
 
-## Status: Release Candidate
+## Status: Stable
 
-**Current Version:** 1.0.0-rc.1 (all phases complete)
+**Current Version:** 1.0.0 (all phases complete)
 
-The API is frozen for 1.0. No breaking changes are planned before `1.0.0`; the release candidate exists to collect feedback on the public surface and the documented behaviour. The minimum supported Rust version is 1.89.
+The public API is frozen for 1.x. New features are additive and breaking changes wait for 2.0. The minimum supported Rust version is 1.89.
 
 ### Implementation Progress
 
@@ -158,7 +158,7 @@ after.
 Turn the date filters off to drop the dependency:
 
 ```toml
-docx-templating = { version = "1.0.0-rc.1", default-features = false }
+docx-templating = { version = "1.0.0", default-features = false }
 ```
 
 Filters also work in conditions and loop iterables:

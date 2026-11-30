@@ -88,11 +88,11 @@
 //!
 //! ## Status
 //!
-//! **Current version: 1.0.0-rc.1**, with every phase of the roadmap
-//! implemented. Variable replacement, conditionals, paragraph loops,
-//! table-row loops, multi-part rendering and hardening are production-ready.
-//! The API is frozen for 1.0; the release candidate collects feedback on the
-//! public surface and the documented behaviour.
+//! **Current version: 1.0.0**, with every phase of the roadmap implemented.
+//! Variable replacement, conditionals, paragraph loops, table-row loops,
+//! multi-part rendering and hardening are production-ready.
+//! The public API is frozen for 1.x: new features are additive and breaking
+//! changes wait for 2.0.
 //!
 //! The main document is always rendered. Headers, footers, footnotes and
 //! endnotes are rendered when
