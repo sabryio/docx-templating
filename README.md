@@ -44,6 +44,7 @@ Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; e
 - **Flexible context:** `render` accepts a `Context`, a `serde_json::Value`, or a borrowed `serde::Serialize` value, so a caller can pass their own struct
 - **One shot rendering:** `docx_templater::render("template.docx", &data)` loads and renders in a single call
 - **Byte in, byte out:** `Template::from_bytes` accepts a slice or a `Vec`, and `RenderedDocument` implements `AsRef<[u8]>` and `Into<Vec<u8>>`
+- **Thread safe:** a loaded `Template` is `Send` and `Sync`, so one `Arc<Template>` can render on several threads
 
 ## Planned Features
 

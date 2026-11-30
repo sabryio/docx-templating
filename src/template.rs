@@ -36,6 +36,35 @@ use std::path::Path;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Sharing
+///
+/// A loaded template is immutable and implements `Send` and `Sync`, so it can
+/// be shared across threads:
+///
+/// ```no_run
+/// use docx_templater::Template;
+/// use std::sync::Arc;
+///
+/// # fn example() -> docx_templater::Result<()> {
+/// let template = Arc::new(Template::from_path("template.docx")?);
+///
+/// let handles: Vec<_> = (0..4)
+///     .map(|_| {
+///         let template = Arc::clone(&template);
+///         std::thread::spawn(move || {
+///             template.render(serde_json::json!({ "name": "Ada" }))
+///         })
+///     })
+///     .collect();
+///
+/// for handle in handles {
+///     let rendered = handle.join().expect("worker panicked")?;
+///     rendered.write_to_file("output.docx")?;
+/// }
+/// # Ok(())
+/// # }
+/// ```
 pub struct Template<S: PackageSource = ZipPackageSource> {
     source: S,
     options: TemplateOptions,
