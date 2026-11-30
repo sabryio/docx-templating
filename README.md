@@ -28,7 +28,7 @@ Every phase of the roadmap is now implemented. The main document is always rende
 ## Features
 
 - **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
-- **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
+- **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
 - **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
 - **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
@@ -99,6 +99,58 @@ The built in filters are:
 | `default: "text"` | Replace a missing or null value |
 | `len` | Length of a string, array or object |
 | `join: ", "` | Join an array into text, comma and space by default |
+| `round: 2` | Round to a number of decimal places, half away from zero |
+| `fixed: 2` | Format with exactly that many decimal places as text |
+| `thousands` | Group the integer digits in threes, comma by default |
+| `percent: 1` | Multiply by 100 and append `%`, with one decimal |
+| `date: "%Y-%m-%d"` | Format a date with a `strftime` pattern |
+| `timezone: "Europe/Paris"` | Convert an instant to a named time zone |
+
+#### Numbers
+
+The number filters accept JSON numbers and numeric strings:
+
+```
+{{total | round: 2}}             -> 1234.57
+{{total | fixed: 2}}             -> 1234.57
+{{total | thousands}}            -> 1,234.57
+{{rate | percent: 1}}            -> 12.3%
+{{total | round: 2 | thousands}} -> 1,234.57
+```
+
+`round` rounds half away from zero. `fixed` and `percent` return text with the
+requested number of decimal places. `thousands` takes an optional separator,
+as in `{{total | thousands: " "}}`. It does not round, so chain `round` before
+`thousands` when the output should be rounded.
+
+#### Dates and time zones
+
+The `dates` feature adds `date` and `timezone`. It is on by default.
+
+```
+{{created_at | date: "%Y-%m-%d"}}
+{{created_at | date: "%d %B %Y at %H:%M"}}
+{{created_at | timezone: "Europe/Paris" | date: "%H:%M"}}
+```
+
+`date` accepts an ISO 8601 date or date and time, an instant with an offset,
+or a number of epoch seconds. It uses `strftime` patterns such as `%Y`, `%m`,
+`%d`, `%H`, `%M`, `%S`, `%B` and `%A`. A value without an offset is formatted
+as written, a value with an offset is formatted in that offset, and epoch
+seconds are read in UTC.
+
+`timezone` converts an instant to a named IANA zone and returns an ISO 8601
+value that `date` can format. The name may be any IANA zone such as
+`America/New_York`, or `local` for the system zone. A value with an offset is
+converted to the target zone. A value without an offset keeps its clock time
+and takes the target zone, so a local appointment reads the same before and
+after.
+
+Turn the date filters off to drop the dependency:
+
+```toml
+docx-templater = { version = "0.8", default-features = false }
+```
 
 Filters also work in conditions and loop iterables:
 

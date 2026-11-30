@@ -549,6 +549,9 @@ Filters apply left to right, each receiving the result of the one before it. An 
 **BR-008: Missing Values With Filters**  
 A missing path resolves to null when at least one filter is present, so `default` can supply a fallback. A bare missing path still follows `MissingValuePolicy`.
 
+**BR-009: Number and Date Filters**  
+The built in number filters are `round`, `fixed`, `thousands` and `percent`. They accept a JSON number or a numeric string and report `RenderError::FilterFailed` for anything else. `round` takes an optional count of decimal places, defaulting to zero, and rounds half away from zero. `fixed` requires the count and returns text with exactly that many decimal places. `thousands` groups the integer digits in threes with an optional separator and does not round. `percent` takes an optional count, multiplies by 100 and appends `%`. With the `dates` feature on, `date` formats an ISO 8601 date, an instant or epoch seconds with a `strftime` pattern, and `timezone` converts an instant to an IANA zone or attaches a zone to a value without one. A value without an offset keeps its clock time, so attaching a zone does not shift it.
+
 ---
 
 ### 3.2 Path Resolution Rules
@@ -2024,7 +2027,7 @@ context = json!({
 - Increases API surface area
 - What's the standard library of filters?
 
-**Current Decision:** Implemented. Templates support `{{name | upper}}` and custom filters registered on `TemplateOptions`. The built in filters are `upper`, `lower`, `trim`, `default`, `len` and `join`. A filter is a closure over the current value and its optional argument, so no separate trait object is required:
+**Current Decision:** Implemented. Templates support `{{name | upper}}` and custom filters registered on `TemplateOptions`. The built in filters are the text filters `upper`, `lower`, `trim`, `default`, `len` and `join`, the number filters `round`, `fixed`, `thousands` and `percent`, and the date filters `date` and `timezone` behind the default `dates` feature. A filter is a closure over the current value and its optional argument, so no separate trait object is required:
 
 ```rust
 let options = TemplateOptions::default().filter("shout", |value, _| {
@@ -2032,7 +2035,7 @@ let options = TemplateOptions::default().filter("shout", |value, _| {
 });
 ```
 
-**Future Consideration:** More built in filters for dates and currency formatting can be added without changing the syntax. A filter that produces text for a specific locale can be registered by the caller today.
+**Future Consideration:** A currency filter and locale aware formatting can be added without changing the syntax. A filter that produces text for a specific locale can be registered by the caller today.
 
 ---
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Number and date filters
+
+- ✅ **Four number filters:** `round: 2` rounds half away from zero, `fixed: 2` writes exactly two decimal places as text, `thousands` groups the integer digits with an optional separator, and `percent: 1` multiplies by 100 and appends `%`. They accept JSON numbers and numeric strings and chain with the existing filters, as in `{{total | round: 2 | thousands}}`.
+- ✅ **`date` formats with a `strftime` pattern.** `{{created_at | date: "%Y-%m-%d"}}` reads an ISO 8601 date, an ISO 8601 date and time, an instant with an offset, or a number of epoch seconds. A value without an offset is formatted as written, and epoch seconds are read in UTC.
+- ✅ **`timezone` converts or attaches a zone.** `{{created_at | timezone: "Europe/Paris" | date: "%H:%M"}}` converts an instant to any IANA zone, or to the system zone with `"local"`. A value without an offset keeps its clock time and takes the target zone, so a local appointment does not shift.
+- ✅ **Dates live behind the default `dates` feature.** `default-features = false` drops the dependency for callers that do not format dates. The number filters are always available.
+- ✅ **Formatting mistakes are filter errors.** A value that is not a number, a date that cannot be parsed, an unknown zone, a count of decimal places above 15 and a pattern that needs a zone on a value without one all report `RenderError::FilterFailed` with a readable reason.
+- **Tests:** `tests/format_filters.rs` covers each number filter, a numeric string, a chained number filter, a filter in a condition, ISO and naive and epoch dates, a cross zone conversion, a zone attached to a naive value, and the error cases.
+
 ### Added: Comparisons and boolean logic
 
 - ✅ **Conditions compare values.** `{% if total > 100 %}`, `{% if status == "open" %}`, `{% if quantity <= 0 %}` and the other comparison operators work with paths, string, number, boolean and null literals, filtered values and parenthesized expressions.

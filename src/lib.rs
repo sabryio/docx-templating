@@ -9,7 +9,8 @@
 //! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`
 //! - **Filters**: `{{name | upper}}`, `{{nickname | default: "friend"}}`,
-//!   `{{items | len}}`, and custom filters on [`TemplateOptions`]
+//!   `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, and custom
+//!   filters on [`TemplateOptions`]
 //! - **Headers, footers, footnotes and endnotes**: opt in with
 //!   [`TemplateOptions::headers_and_footers`] and [`TemplateOptions::footnotes`]
 //! - **Safe XML handling**: Automatic escaping, no injection vulnerabilities

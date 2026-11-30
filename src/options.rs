@@ -90,8 +90,10 @@ pub struct TemplateOptions {
     pub footnotes: bool,
     /// Filters available to the template.
     ///
-    /// Starts with the built in filters `upper`, `lower`, `trim`, `default`,
-    /// `len` and `join`. Add or replace one with [`TemplateOptions::filter`].
+    /// Starts with the built in text filters `upper`, `lower`, `trim`,
+    /// `default`, `len` and `join` and the number filters `round`, `fixed`,
+    /// `thousands` and `percent`. The `dates` feature also adds `date` and
+    /// `timezone`. Add or replace a filter with [`TemplateOptions::filter`].
     pub filters: FilterRegistry,
 }
 
@@ -283,7 +285,22 @@ mod tests {
     #[test]
     fn default_options_carry_the_builtin_filters() {
         let opts = TemplateOptions::default();
-        for name in ["upper", "lower", "trim", "default", "len", "join"] {
+        for name in [
+            "upper",
+            "lower",
+            "trim",
+            "default",
+            "len",
+            "join",
+            "round",
+            "fixed",
+            "thousands",
+            "percent",
+        ] {
+            assert!(opts.filters.contains(name), "{name}");
+        }
+        #[cfg(feature = "dates")]
+        for name in ["date", "timezone"] {
             assert!(opts.filters.contains(name), "{name}");
         }
     }
