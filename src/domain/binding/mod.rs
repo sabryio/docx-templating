@@ -72,6 +72,8 @@ pub(crate) enum Scope {
 pub(crate) enum Tag {
     /// `{% if expression %}`
     IfStart(Expression),
+    /// `{% elif expression %}`
+    Elif(Expression),
     /// `{% else %}`
     Else,
     /// `{% endif %}`
@@ -92,6 +94,7 @@ impl Tag {
     fn name(&self) -> &'static str {
         match self {
             Tag::IfStart(_) => "{% if %}",
+            Tag::Elif(_) => "{% elif %}",
             Tag::Else => "{% else %}",
             Tag::IfEnd => "{% endif %}",
             Tag::ForStart { .. } => "{% for %}",
@@ -138,10 +141,13 @@ pub(crate) struct TagSite {
 /// The shape of a bound block.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BlockKind {
-    /// A conditional with a then branch and an optional else branch.
+    /// A conditional with a then branch, optional `elif` branches and an
+    /// optional else branch.
     Conditional {
         /// The condition.
         condition: Expression,
+        /// The `elif` conditions, in source order.
+        elifs: Vec<Expression>,
         /// Whether an `{% else %}` tag is present.
         has_else: bool,
     },
@@ -165,6 +171,8 @@ pub(crate) struct Block {
     pub(crate) open: TagSite,
     /// The closing tag.
     pub(crate) close: TagSite,
+    /// The `{% elif %}` tags, in source order.
+    pub(crate) elif_sites: Vec<TagSite>,
     /// The `{% else %}` tag, when present.
     pub(crate) else_site: Option<TagSite>,
     /// Sibling indices of the then branch inside the scope.
@@ -633,6 +641,7 @@ fn match_blocks(
     struct Open {
         tag: Tag,
         site: TagSite,
+        elif_sites: Vec<TagSite>,
         else_site: Option<TagSite>,
         children: Vec<Block>,
     }
@@ -645,9 +654,36 @@ fn match_blocks(
             stack.push(Open {
                 tag: site.tag.clone(),
                 site: site.clone(),
+                elif_sites: Vec::new(),
                 else_site: None,
                 children: Vec::new(),
             });
+            continue;
+        }
+
+        if let Tag::Elif(_) = site.tag {
+            let Some(open) = stack.last_mut() else {
+                return Err(BindingError::UnexpectedTag {
+                    part: part.to_owned(),
+                    span: site.span.clone(),
+                });
+            };
+            if !matches!(open.tag, Tag::IfStart(_)) {
+                return Err(BindingError::MismatchedBlock {
+                    part: part.to_owned(),
+                    open: open.site.span.clone(),
+                    close: site.span.clone(),
+                });
+            }
+            if let Some(else_site) = &open.else_site {
+                return Err(BindingError::MultipleTagsInBlock {
+                    part: part.to_owned(),
+                    path: open.site.path.clone(),
+                    first: else_site.span.clone(),
+                    second: site.span.clone(),
+                });
+            }
+            open.elif_sites.push(site.clone());
             continue;
         }
 
@@ -704,11 +740,12 @@ fn match_blocks(
             });
         }
 
-        let then_body = open.site.index + 1
-            ..open
-                .else_site
-                .as_ref()
-                .map_or(site.index, |else_site| else_site.index);
+        let first_separator = open
+            .elif_sites
+            .first()
+            .map(|site| site.index)
+            .or_else(|| open.else_site.as_ref().map(|site| site.index));
+        let then_body = open.site.index + 1..first_separator.unwrap_or(site.index);
         let else_body = open
             .else_site
             .as_ref()
@@ -717,6 +754,14 @@ fn match_blocks(
         let kind = match &open.tag {
             Tag::IfStart(condition) => BlockKind::Conditional {
                 condition: condition.clone(),
+                elifs: open
+                    .elif_sites
+                    .iter()
+                    .filter_map(|site| match &site.tag {
+                        Tag::Elif(condition) => Some(condition.clone()),
+                        _ => None,
+                    })
+                    .collect(),
                 has_else: open.else_site.is_some(),
             },
             Tag::ForStart { item, iterable } => {
@@ -738,7 +783,7 @@ fn match_blocks(
                     iterable: iterable.clone(),
                 }
             }
-            Tag::Else | Tag::IfEnd | Tag::ForEnd => {
+            Tag::Elif(_) | Tag::Else | Tag::IfEnd | Tag::ForEnd => {
                 return Err(BindingError::UnexpectedTag {
                     part: part.to_owned(),
                     span: site.span.clone(),
@@ -751,6 +796,7 @@ fn match_blocks(
             scope: open.site.scope.clone(),
             open: open.site,
             close: site.clone(),
+            elif_sites: open.elif_sites,
             else_site: open.else_site,
             then_body,
             else_body,
@@ -948,6 +994,16 @@ fn parse_tag(raw: &RawTag, text: &str, offset: usize, part: &str) -> Result<Tag,
             message: format!("in `{{% {inner} %}}`: {error}"),
         })?;
         return Ok(Tag::IfStart(expression));
+    }
+
+    if let Some(rest) = inner.strip_prefix("elif")
+        && rest.starts_with(char::is_whitespace)
+    {
+        let expression = parse_expression(rest.trim()).map_err(|error| BindingError::Syntax {
+            part: part.to_owned(),
+            message: format!("in `{{% {inner} %}}`: {error}"),
+        })?;
+        return Ok(Tag::Elif(expression));
     }
 
     if let Some(rest) = inner.strip_prefix("for")

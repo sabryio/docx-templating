@@ -486,7 +486,7 @@ fn identifier_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> 
         .parse_next(input)
 }
 
-/// Parse an if block: `{% if expr %}...{% endif %}`.
+/// Parse an if block: `{% if expr %}...{% elif expr %}...{% else %}...{% endif %}`.
 fn block_if_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
     let start_pos = input.current_token_start();
 
@@ -501,56 +501,73 @@ fn block_if_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
     )
     .parse_next(input)?;
 
-    // Parse body until {% else %} or {% endif %}
-    let mut then_branch = Vec::new();
-    let mut else_branch = None;
+    let then_branch = parse_branch_body(input)?;
 
+    let mut elif_branches: Vec<ElifBranch> = Vec::new();
     loop {
         let checkpoint = *input;
-
-        // Try {% else %}
-        if try_else_tag(input).is_ok() {
-            // Parse else branch
-            let mut else_nodes = Vec::new();
-            loop {
-                let checkpoint2 = *input;
-
-                if try_endif_tag(input).is_ok() {
-                    break;
-                }
-
-                *input = checkpoint2;
-
-                let node = node_parser.parse_next(input)?;
-                else_nodes.push(node);
-            }
-
-            else_branch = Some(else_nodes);
+        let Ok(elif_condition) = try_elif_tag(input) else {
+            *input = checkpoint;
             break;
-        }
-
-        *input = checkpoint;
-
-        // Try {% endif %}
-        if try_endif_tag(input).is_ok() {
-            break;
-        }
-
-        *input = checkpoint;
-
-        // Parse node in then branch
-        let node = node_parser.parse_next(input)?;
-        then_branch.push(node);
+        };
+        let body = parse_branch_body(input)?;
+        elif_branches.push(ElifBranch {
+            condition: elif_condition,
+            body,
+        });
     }
+
+    let checkpoint = *input;
+    let else_branch = if try_else_tag(input).is_ok() {
+        Some(parse_branch_body(input)?)
+    } else {
+        *input = checkpoint;
+        None
+    };
+
+    try_endif_tag(input)?;
 
     let end_pos = input.current_token_start();
 
     Ok(Node::If(IfNode {
         condition,
         then_branch,
+        elif_branches,
         else_branch,
         span: Span::new("<input>", start_pos, end_pos),
     }))
+}
+
+/// Parse nodes until the next `elif`, `else` or `endif` tag, leaving that tag
+/// in the input for the caller.
+fn parse_branch_body(input: &mut LocatingSlice<&str>) -> winnow::Result<Vec<Node>> {
+    let mut body = Vec::new();
+
+    loop {
+        let checkpoint = *input;
+
+        if try_endif_tag(input).is_ok() {
+            *input = checkpoint;
+            break;
+        }
+        *input = checkpoint;
+
+        if try_elif_tag(input).is_ok() {
+            *input = checkpoint;
+            break;
+        }
+        *input = checkpoint;
+
+        if try_else_tag(input).is_ok() {
+            *input = checkpoint;
+            break;
+        }
+        *input = checkpoint;
+
+        body.push(node_parser.parse_next(input)?);
+    }
+
+    Ok(body)
 }
 
 /// Parse a for loop: `{% for item in items %}...{% endfor %}`.
@@ -612,6 +629,19 @@ fn text_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
         text: text.to_string(),
         span: Span::new("<input>", start_pos, end_pos),
     }))
+}
+
+/// Helper: try to parse `{% elif expr %}` tag, returning the condition.
+fn try_elif_tag(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    delimited(
+        "{%",
+        preceded(
+            (space0, "elif", space1),
+            terminated(expression_parser, space0),
+        ),
+        "%}",
+    )
+    .parse_next(input)
 }
 
 /// Helper: try to parse `{% else %}` tag.
@@ -857,6 +887,47 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_elif_chain() {
+        let nodes = parse("{% if a %}A{% elif b %}B{% elif c %}C{% else %}D{% endif %}").unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert_eq!(if_node.then_branch.len(), 1);
+                assert_eq!(if_node.elif_branches.len(), 2);
+                assert_eq!(if_node.elif_branches[0].body.len(), 1);
+                assert_eq!(if_node.elif_branches[1].body.len(), 1);
+                assert_eq!(if_node.else_branch.as_ref().map(Vec::len), Some(1));
+            }
+            other => panic!("Expected If node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_elif_without_else() {
+        let nodes = parse("{% if a %}A{% elif b %}B{% endif %}").unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert_eq!(if_node.elif_branches.len(), 1);
+                assert!(if_node.else_branch.is_none());
+            }
+            other => panic!("Expected If node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_elif_condition_parses_an_expression() {
+        let nodes = parse("{% if a %}A{% elif total > 10 and paid %}B{% endif %}").unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert!(matches!(
+                    if_node.elif_branches[0].condition,
+                    Expression::Logical(_)
+                ));
+            }
+            other => panic!("Expected If node, found {other:?}"),
+        }
+    }
+
+    #[test]
     fn test_parse_for_loop() {
         let nodes = parse("{% for item in items %}{{item}}{% endfor %}").unwrap();
         assert_eq!(nodes.len(), 1);
@@ -947,6 +1018,15 @@ mod tests {
     #[test]
     fn snapshot_if_else_block() {
         let nodes = parse("{% if active %}Yes{% else %}No{% endif %}").unwrap();
+        insta::assert_debug_snapshot!(nodes);
+    }
+
+    #[test]
+    fn snapshot_elif_chain() {
+        let nodes = parse(
+            "{% if status == \"open\" %}Open{% elif status == \"pending\" %}Pending{% elif status == \"closed\" %}Closed{% else %}Unknown{% endif %}",
+        )
+        .unwrap();
         insta::assert_debug_snapshot!(nodes);
     }
 

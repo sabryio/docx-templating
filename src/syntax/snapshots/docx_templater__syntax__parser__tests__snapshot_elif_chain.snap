@@ -1,0 +1,128 @@
+---
+source: src/syntax/parser.rs
+expression: nodes
+---
+[
+    If(
+        IfNode {
+            condition: Comparison(
+                ComparisonExpression {
+                    left: Path(
+                        Path {
+                            segments: [
+                                Field(
+                                    "status",
+                                ),
+                            ],
+                        },
+                    ),
+                    operator: Equal,
+                    right: Literal(
+                        String(
+                            "open",
+                        ),
+                    ),
+                },
+            ),
+            then_branch: [
+                Text(
+                    TextNode {
+                        text: "Open",
+                        span: Span {
+                            part: "<input>",
+                            start: 25,
+                            end: 29,
+                        },
+                    },
+                ),
+            ],
+            elif_branches: [
+                ElifBranch {
+                    condition: Comparison(
+                        ComparisonExpression {
+                            left: Path(
+                                Path {
+                                    segments: [
+                                        Field(
+                                            "status",
+                                        ),
+                                    ],
+                                },
+                            ),
+                            operator: Equal,
+                            right: Literal(
+                                String(
+                                    "pending",
+                                ),
+                            ),
+                        },
+                    ),
+                    body: [
+                        Text(
+                            TextNode {
+                                text: "Pending",
+                                span: Span {
+                                    part: "<input>",
+                                    start: 59,
+                                    end: 66,
+                                },
+                            },
+                        ),
+                    ],
+                },
+                ElifBranch {
+                    condition: Comparison(
+                        ComparisonExpression {
+                            left: Path(
+                                Path {
+                                    segments: [
+                                        Field(
+                                            "status",
+                                        ),
+                                    ],
+                                },
+                            ),
+                            operator: Equal,
+                            right: Literal(
+                                String(
+                                    "closed",
+                                ),
+                            ),
+                        },
+                    ),
+                    body: [
+                        Text(
+                            TextNode {
+                                text: "Closed",
+                                span: Span {
+                                    part: "<input>",
+                                    start: 95,
+                                    end: 101,
+                                },
+                            },
+                        ),
+                    ],
+                },
+            ],
+            else_branch: Some(
+                [
+                    Text(
+                        TextNode {
+                            text: "Unknown",
+                            span: Span {
+                                part: "<input>",
+                                start: 111,
+                                end: 118,
+                            },
+                        },
+                    ),
+                ],
+            ),
+            span: Span {
+                part: "<input>",
+                start: 0,
+                end: 129,
+            },
+        },
+    ),
+]

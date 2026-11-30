@@ -23,10 +23,24 @@ use crate::syntax::ast::Node as AstNode;
 pub(crate) struct TagRanges {
     /// The opening tag.
     pub(crate) open: TextSpan,
+    /// The `{% elif %}` tags, in source order.
+    pub(crate) elif_tags: Vec<TextSpan>,
     /// The `{% else %}` tag, when present.
     pub(crate) else_tag: Option<TextSpan>,
     /// The closing tag.
     pub(crate) close: TextSpan,
+}
+
+impl TagRanges {
+    /// The first tag that separates the branches, which is the end of the then
+    /// branch.
+    pub(crate) fn first_separator(&self) -> usize {
+        self.elif_tags
+            .first()
+            .map(|tag| tag.start)
+            .or_else(|| self.else_tag.as_ref().map(|tag| tag.start))
+            .unwrap_or(self.close.start)
+    }
 }
 
 /// Where a block lives and what the renderer does with it.
@@ -186,6 +200,11 @@ pub(crate) fn classify_block(
 fn tag_ranges(block: &Block) -> TagRanges {
     TagRanges {
         open: block.open.span.clone(),
+        elif_tags: block
+            .elif_sites
+            .iter()
+            .map(|site| site.span.clone())
+            .collect(),
         else_tag: block.else_site.as_ref().map(|site| site.span.clone()),
         close: block.close.span.clone(),
     }
@@ -275,11 +294,7 @@ fn classify_inline(
                             message: "inline conditional has no matching tags".to_owned(),
                         }
                     })?;
-                let then_body = tags.open.end
-                    ..tags
-                        .else_tag
-                        .as_ref()
-                        .map_or(tags.close.start, |tag| tag.start);
+                let then_body = tags.open.end..tags.first_separator();
                 let else_body = tags.else_tag.as_ref().map(|tag| tag.end..tags.close.start);
                 placements.push(Placement::ConditionalInline {
                     paragraph: content.paragraph,
@@ -314,10 +329,40 @@ fn classify_inline(
     Ok(placements)
 }
 
-/// Find the opening, else and closing tag ranges of an inline block.
+/// The shape of one block tag in an inline span.
+enum InlineTagKind {
+    Open,
+    Close,
+    Elif,
+    Else,
+    Other,
+}
+
+fn inline_tag_kind(inner: &str) -> InlineTagKind {
+    let inner = inner.trim();
+    if inner == "else" {
+        InlineTagKind::Else
+    } else if inner == "endif" || inner == "endfor" {
+        InlineTagKind::Close
+    } else if has_word_prefix(inner, "elif") {
+        InlineTagKind::Elif
+    } else if has_word_prefix(inner, "if") || has_word_prefix(inner, "for") {
+        InlineTagKind::Open
+    } else {
+        InlineTagKind::Other
+    }
+}
+
+fn has_word_prefix(inner: &str, word: &str) -> bool {
+    inner
+        .strip_prefix(word)
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
+/// Find the opening, `elif`, else and closing tag ranges of an inline block.
 fn inline_tag_ranges(text: &str, start: usize, end: usize) -> Option<TagRanges> {
     let slice = &text[start..end];
-    let mut opens = Vec::new();
+    let mut tags = Vec::new();
     let mut from = 0;
     while let Some(relative) = slice[from..].find("{%") {
         let open = from + relative;
@@ -325,35 +370,38 @@ fn inline_tag_ranges(text: &str, start: usize, end: usize) -> Option<TagRanges> 
             break;
         };
         let close = open + 2 + close + 2;
-        opens.push(start + open..start + close);
+        tags.push(start + open..start + close);
         from = close;
         if from >= slice.len() {
             break;
         }
     }
 
-    let (Some(open), Some(close)) = (opens.first(), opens.last()) else {
-        return None;
-    };
-    if opens.len() < 2 {
+    if tags.len() < 2 {
         return None;
     }
 
-    let else_tag = if opens.len() == 3 && is_else_tag(&text[opens[1].clone()]) {
-        Some(opens[1].clone())
-    } else {
-        None
-    };
+    // Only a separator at the depth of the outer block belongs to this block.
+    // A nested conditional or loop keeps its own tags to itself.
+    let mut depth = 0usize;
+    let mut elif_tags = Vec::new();
+    let mut else_tag = None;
+    for tag in &tags {
+        match inline_tag_kind(&text[tag.start + 2..tag.end - 2]) {
+            InlineTagKind::Open => depth += 1,
+            InlineTagKind::Close => depth = depth.saturating_sub(1),
+            InlineTagKind::Elif if depth == 1 => elif_tags.push(tag.clone()),
+            InlineTagKind::Else if depth == 1 => else_tag = Some(tag.clone()),
+            InlineTagKind::Elif | InlineTagKind::Else | InlineTagKind::Other => {}
+        }
+    }
 
     Some(TagRanges {
-        open: open.clone(),
+        open: tags[0].clone(),
+        elif_tags,
         else_tag,
-        close: close.clone(),
+        close: tags[tags.len() - 1].clone(),
     })
-}
-
-fn is_else_tag(tag: &str) -> bool {
-    tag.trim_start_matches("{%").trim_end_matches("%}").trim() == "else"
 }
 
 #[cfg(test)]

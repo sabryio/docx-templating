@@ -297,6 +297,35 @@ reference `quick_xml`, `zip`, the filesystem, IO, or the adapters.
 
 ---
 
+#### Story 2.3.4: Else If Chains
+
+**As a** developer,  
+**I want** to test several conditions in order,  
+**So that** mutually exclusive cases stay readable in one block.
+
+**Acceptance Criteria:**
+
+- Given a template containing:
+  ```
+  {% if status == "open" %}
+  Open
+  {% elif status == "pending" %}
+  Pending
+  {% elif status == "closed" %}
+  Closed
+  {% else %}
+  Unknown
+  {% endif %}
+  ```
+- And a context with `{"status": "pending"}`
+- When rendered
+- Then only "Pending" appears
+- And the chosen branch is the first condition that is true
+- And a later branch that would fail on its own is never evaluated
+- And an `elif` after `{% else %}` is rejected when the template loads
+
+---
+
 ### 2.4 Loops
 
 #### Story 2.4.1: Iterate Over Array Items
@@ -529,7 +558,7 @@ reference `quick_xml`, `zip`, the filesystem, IO, or the adapters.
 Variable placeholders MUST use double curly braces: `{{expression}}`. Single braces are literal text.
 
 **BR-002: Block Tag Delimiters**  
-Block tags (if, for, else, endif, endfor) MUST use `{%` and `%}` delimiters.
+Block tags (if, elif, for, else, endif, endfor) MUST use `{%` and `%}` delimiters.
 
 **BR-003: Balanced Delimiters**  
 All opening delimiters (`{{`, `{%`) MUST have matching closing delimiters (`}}`, `%}`). Unclosed delimiters produce a `BindingError::Syntax` error that names the part and the span.
@@ -583,6 +612,9 @@ A condition MAY combine expressions with `and`, `or`, `not` and parentheses: `{%
 
 **BR-017: Arithmetic Expressions**  
 A placeholder or condition MAY compute with `+`, `-`, `*`, `/` and `%`: `{{price * quantity}}`, `{{(subtotal - discount) | fixed: 2}}`. `*`, `/` and `%` bind tighter than `+` and `-`, parentheses override that order, and a leading `-` negates a value. Both operands MUST be numbers; any other value produces `RenderError::ArithmeticType`, and division or remainder by zero produces `RenderError::DivisionByZero`. Integer operands produce an integer result when the operation is exact, so `{{2 * 3}}` writes `6` and `{{10 / 4}}` writes `2.5`. A filter written after an arithmetic expression applies to the whole result.
+
+**BR-018: Else If Placement**  
+`{% elif expression %}` tags MUST appear only inside an `{% if %}` block, before that block's `{% else %}` tag, and MAY appear several times. The renderer tries the `if` condition first, then each `elif` in source order, then `else`, and keeps only the first true branch. Branches after the winning one are never evaluated. An `elif` with no open `if` produces `BindingError::UnexpectedTag`, and an `elif` after `{% else %}` produces `BindingError::MultipleTagsInBlock`.
 
 ---
 

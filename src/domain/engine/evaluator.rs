@@ -499,35 +499,69 @@ impl<'a> Evaluator<'a> {
         frame: &Frame<'_>,
         scope: &EvalScope<'_>,
     ) -> Result<Vec<Edit>, RenderError> {
-        let BlockKind::Conditional { condition, .. } = &block.kind else {
+        let BlockKind::Conditional {
+            condition, elifs, ..
+        } = &block.kind
+        else {
             return Err(self.invalid("a conditional placement belongs to a non conditional block"));
         };
 
-        let truthy = is_truthy(&self.evaluate_condition(condition, scope)?);
+        let mut winning: Option<usize> = None;
+        if is_truthy(&self.evaluate_condition(condition, scope)?) {
+            winning = Some(0);
+        } else {
+            for (index, elif_condition) in elifs.iter().enumerate() {
+                if is_truthy(&self.evaluate_condition(elif_condition, scope)?) {
+                    winning = Some(index + 1);
+                    break;
+                }
+            }
+            if winning.is_none() && block.else_site.is_some() {
+                winning = Some(elifs.len() + 1);
+            }
+        }
+
         let container = self.container(container_path)?;
 
-        let winning = if truthy {
-            block.open.span.end
-                ..block
-                    .else_site
-                    .as_ref()
-                    .map_or(block.close.span.start, |site| site.span.start)
-        } else {
-            match &block.else_site {
-                Some(site) => site.span.end..block.close.span.start,
-                // An empty span at the start matches no inline content and no
-                // child block, so it stands in for "no branch".
-                None => 0..0,
+        let mut boundaries: Vec<usize> = block
+            .elif_sites
+            .iter()
+            .map(|site| site.span.start)
+            .collect();
+        if let Some(site) = &block.else_site {
+            boundaries.push(site.span.start);
+        }
+
+        let winning_span = match winning {
+            None => 0..0,
+            Some(0) => {
+                block.open.span.end
+                    ..boundaries
+                        .first()
+                        .copied()
+                        .unwrap_or(block.close.span.start)
             }
+            Some(branch) if branch <= block.elif_sites.len() => {
+                let site = &block.elif_sites[branch - 1];
+                let end = boundaries
+                    .get(branch)
+                    .copied()
+                    .unwrap_or(block.close.span.start);
+                site.span.end..end
+            }
+            Some(_) => block
+                .else_site
+                .as_ref()
+                .map_or(0..0, |site| site.span.end..block.close.span.start),
         };
 
-        let mut edits = self.evaluate_span(winning, &block.children, frame, scope)?;
+        let mut edits = self.evaluate_span(winning_span, &block.children, frame, scope)?;
         edits.extend(self.conditional_removals(
             block,
             container_path,
             container,
             unit,
-            truthy,
+            winning,
             frame,
         )?);
         Ok(edits)
@@ -717,10 +751,17 @@ impl<'a> Evaluator<'a> {
     ) -> Result<&'b [AstNode], RenderError> {
         let value = self.evaluate_condition(&if_node.condition, scope)?;
         if is_truthy(&value) {
-            Ok(&if_node.then_branch)
-        } else {
-            Ok(if_node.else_branch.as_deref().unwrap_or(&[]))
+            return Ok(&if_node.then_branch);
         }
+
+        for branch in &if_node.elif_branches {
+            let value = self.evaluate_condition(&branch.condition, scope)?;
+            if is_truthy(&value) {
+                return Ok(&branch.body);
+            }
+        }
+
+        Ok(if_node.else_branch.as_deref().unwrap_or(&[]))
     }
 
     fn evaluate_condition(
@@ -1130,37 +1171,58 @@ impl<'a> Evaluator<'a> {
         container_path: &[usize],
         container: &Element,
         unit: Unit,
-        truthy: bool,
+        winning: Option<usize>,
         frame: &Frame<'_>,
     ) -> Result<Vec<Edit>, RenderError> {
-        let open = marker_logical(container, unit, block.open.index);
-        let close = marker_logical(container, unit, block.close.index);
-        let else_tag = block
-            .else_site
-            .as_ref()
-            .map(|site| marker_logical(container, unit, site.index));
-
         let mut ranges: Vec<Range<usize>> = Vec::new();
-        if truthy {
-            match else_tag {
-                Some(else_tag) => {
-                    ranges.push(open);
-                    ranges.push(else_tag.start..close.end);
-                }
-                None => {
-                    ranges.push(open);
-                    ranges.push(close);
-                }
-            }
-        } else {
-            match else_tag {
-                Some(else_tag) => {
-                    ranges.push(open.start..else_tag.end);
-                    ranges.push(close);
-                }
-                None => ranges.push(open.start..close.end),
-            }
+
+        ranges.push(marker_logical(container, unit, block.open.index));
+
+        // The then branch runs from the opening tag to the first separator.
+        let then_end = block
+            .elif_sites
+            .first()
+            .map(|site| site.index)
+            .or_else(|| block.else_site.as_ref().map(|site| site.index))
+            .unwrap_or(block.close.index);
+        push_content(
+            &mut ranges,
+            container,
+            unit,
+            block.open.index + 1..then_end,
+            winning == Some(0),
+        );
+
+        for (index, site) in block.elif_sites.iter().enumerate() {
+            ranges.push(marker_logical(container, unit, site.index));
+            let next = block
+                .elif_sites
+                .get(index + 1)
+                .map(|site| site.index)
+                .or_else(|| block.else_site.as_ref().map(|site| site.index))
+                .unwrap_or(block.close.index);
+            push_content(
+                &mut ranges,
+                container,
+                unit,
+                site.index + 1..next,
+                winning == Some(index + 1),
+            );
         }
+
+        if let Some(site) = &block.else_site {
+            ranges.push(marker_logical(container, unit, site.index));
+            let else_wins = winning == Some(block.elif_sites.len() + 1);
+            push_content(
+                &mut ranges,
+                container,
+                unit,
+                site.index + 1..block.close.index,
+                else_wins,
+            );
+        }
+
+        ranges.push(marker_logical(container, unit, block.close.index));
 
         let parent = self.localize(frame, container_path)?;
         let mut edits = Vec::with_capacity(ranges.len());
@@ -1406,6 +1468,20 @@ fn logical_range(container: &Element, unit: Unit, physical: &Range<usize>) -> Ra
 fn marker_logical(container: &Element, unit: Unit, physical: usize) -> Range<usize> {
     let start = logical_index(container, unit, physical);
     start..start + 1
+}
+
+/// Push the content range of a losing branch, so only the winning branch and
+/// the tags that frame it survive.
+fn push_content(
+    ranges: &mut Vec<Range<usize>>,
+    container: &Element,
+    unit: Unit,
+    physical: Range<usize>,
+    wins: bool,
+) {
+    if !wins && physical.start < physical.end {
+        ranges.push(logical_range(container, unit, &physical));
+    }
 }
 
 /// Split a value on newlines, treating CRLF, CR and LF as one break.

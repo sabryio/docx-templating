@@ -3,7 +3,7 @@
 mod common;
 
 use docx_templater::package::InMemoryPackageSource;
-use docx_templater::{Error, RenderError, Template};
+use docx_templater::{BindingError, Error, RenderError, Template};
 use serde_json::{Value, json};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -254,6 +254,211 @@ fn a_comparison_cannot_be_inserted_as_text() {
         matches!(
             error,
             Error::Render(RenderError::ExpressionNotSupported { .. })
+        ),
+        "{error:?}"
+    );
+}
+
+fn chain(expression: &str) -> String {
+    paragraph(expression)
+}
+
+fn inline_chain(context: Value) -> String {
+    let body = chain(
+        r#"{% if status == "open" %}open{% elif status == "pending" %}pending{% elif status == "closed" %}closed{% else %}unknown{% endif %}"#,
+    );
+    common::extract_document_xml(&render(&body, context))
+}
+
+fn table(rows: &[&str]) -> String {
+    let mut out = String::from("<w:tbl>");
+    for row in rows {
+        out.push_str("<w:tr><w:tc>");
+        out.push_str(&paragraph(row));
+        out.push_str("</w:tc></w:tr>");
+    }
+    out.push_str("</w:tbl>");
+    out
+}
+
+#[test]
+fn elif_picks_the_first_true_branch() {
+    for (status, expected) in [
+        ("open", "open"),
+        ("pending", "pending"),
+        ("closed", "closed"),
+        ("void", "unknown"),
+    ] {
+        let xml = inline_chain(json!({ "status": status }));
+        assert!(xml.contains(&format!(">{expected}<")), "{status}\n{xml}");
+        for other in ["open", "pending", "closed", "unknown"] {
+            if other != expected {
+                assert!(
+                    !xml.contains(&format!(">{other}<")),
+                    "{status} leaked {other}\n{xml}"
+                );
+            }
+        }
+        assert!(!xml.contains("{%"), "{status}\n{xml}");
+    }
+}
+
+#[test]
+fn elif_without_else_removes_everything_when_all_conditions_are_false() {
+    let body =
+        chain(r#"{% if status == "open" %}open{% elif status == "pending" %}pending{% endif %}"#);
+    let xml = common::extract_document_xml(&render(&body, json!({ "status": "closed" })));
+    assert!(!xml.contains(">open<"), "{xml}");
+    assert!(!xml.contains(">pending<"), "{xml}");
+    assert!(!xml.contains("{%"), "{xml}");
+}
+
+#[test]
+fn elif_conditions_are_evaluated_lazily() {
+    // The later branches name a string in an ordering comparison, which is an
+    // error on its own. It must not run once an earlier branch wins.
+    let body = chain(r#"{% if status == "open" %}open{% elif name > 1 %}bad{% endif %}"#);
+    let xml =
+        common::extract_document_xml(&render(&body, json!({ "status": "open", "name": "Ada" })));
+    assert!(xml.contains(">open<"), "{xml}");
+    assert!(!xml.contains(">bad<"), "{xml}");
+
+    let body = chain(
+        r#"{% if status == "open" %}open{% elif status == "pending" %}pending{% elif name > 1 %}bad{% endif %}"#,
+    );
+    let xml = common::extract_document_xml(&render(
+        &body,
+        json!({ "status": "pending", "name": "Ada" }),
+    ));
+    assert!(xml.contains(">pending<"), "{xml}");
+    assert!(!xml.contains(">bad<"), "{xml}");
+}
+
+#[test]
+fn elif_works_across_paragraphs_and_removes_unused_tag_paragraphs() {
+    let body = format!(
+        "{}{}{}{}{}{}{}{}{}",
+        paragraph(r#"{% if status == "open" %}"#),
+        paragraph("open"),
+        paragraph(r#"{% elif status == "pending" %}"#),
+        paragraph("pending"),
+        paragraph(r#"{% elif status == "closed" %}"#),
+        paragraph("closed"),
+        paragraph("{% else %}"),
+        paragraph("unknown"),
+        paragraph("{% endif %}"),
+    );
+
+    for (status, expected) in [
+        ("open", "open"),
+        ("pending", "pending"),
+        ("closed", "closed"),
+        ("void", "unknown"),
+    ] {
+        let xml = common::extract_document_xml(&render(&body, json!({ "status": status })));
+        assert!(xml.contains(&format!(">{expected}<")), "{status}\n{xml}");
+        assert_eq!(xml.matches("<w:p").count(), 1, "{status}\n{xml}");
+        assert!(!xml.contains("{%"), "{status}\n{xml}");
+    }
+}
+
+#[test]
+fn elif_works_across_table_rows() {
+    let body = table(&[
+        r#"{% if status == "open" %}"#,
+        "open row",
+        r#"{% elif status == "pending" %}"#,
+        "pending row",
+        "{% else %}",
+        "other row",
+        "{% endif %}",
+    ]);
+
+    for (status, expected) in [
+        ("open", "open row"),
+        ("pending", "pending row"),
+        ("void", "other row"),
+    ] {
+        let xml = common::extract_document_xml(&render(&body, json!({ "status": status })));
+        assert!(xml.contains(&format!(">{expected}<")), "{status}\n{xml}");
+        assert_eq!(xml.matches("<w:tr").count(), 1, "{status}\n{xml}");
+        assert!(!xml.contains("{%"), "{status}\n{xml}");
+        assert!(xml.contains("<w:tbl"), "table must survive\n{xml}");
+    }
+}
+
+#[test]
+fn an_elif_branch_can_hold_nested_blocks() {
+    let body = format!(
+        "{}{}{}{}{}{}{}{}{}",
+        paragraph(r#"{% if status == "open" %}"#),
+        paragraph("open"),
+        paragraph(r#"{% elif status == "pending" %}"#),
+        paragraph("pending"),
+        paragraph("{% for item in items %}"),
+        paragraph("{{item}}"),
+        paragraph("{% endfor %}"),
+        paragraph("{% endif %}"),
+        paragraph("done"),
+    );
+
+    let xml = common::extract_document_xml(&render(
+        &body,
+        json!({ "status": "pending", "items": ["one", "two"] }),
+    ));
+    assert!(!xml.contains(">open<"), "{xml}");
+    assert!(xml.contains(">one<"), "{xml}");
+    assert!(xml.contains(">two<"), "{xml}");
+    assert!(!xml.contains("{%"), "{xml}");
+}
+
+#[test]
+fn elif_conditions_can_use_arithmetic() {
+    let body = paragraph(
+        "{% if total > 100 %}big{% elif total + tax > 100 %}with tax{% else %}small{% endif %}",
+    );
+    let xml = common::extract_document_xml(&render(&body, json!({ "total": 90, "tax": 20 })));
+    assert!(xml.contains(">with tax<"), "{xml}");
+    assert!(!xml.contains(">big<"), "{xml}");
+    assert!(!xml.contains(">small<"), "{xml}");
+}
+
+#[test]
+fn an_elif_without_an_open_if_is_rejected() {
+    let body = format!(
+        "{}{}{}",
+        paragraph("{% elif active %}"),
+        paragraph("gone"),
+        paragraph("{% endif %}"),
+    );
+    let error = Template::from_source(source(&document(&body)))
+        .expect_err("an orphan elif must fail to load");
+
+    assert!(
+        matches!(error, Error::Placement(BindingError::UnexpectedTag { .. })),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_elif_after_else_is_rejected() {
+    let body = format!(
+        "{}{}{}{}{}{}{}",
+        paragraph("{% if a %}"),
+        paragraph("A"),
+        paragraph("{% else %}"),
+        paragraph("B"),
+        paragraph("{% elif c %}"),
+        paragraph("C"),
+        paragraph("{% endif %}"),
+    );
+    let error = Template::from_source(source(&document(&body)))
+        .expect_err("an elif after else must fail to load");
+
+    assert!(
+        matches!(
+            error,
+            Error::Placement(BindingError::MultipleTagsInBlock { .. })
         ),
         "{error:?}"
     );

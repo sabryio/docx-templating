@@ -6,7 +6,7 @@
 //! ## Features
 //!
 //! - **Variable replacement**: `{{user.name}}` with nested path support
-//! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
+//! - **Conditionals**: `{% if condition %} ... {% elif condition %} ... {% else %} ... {% endif %}`
 //! - **Comparisons and boolean logic**: `{% if total > 100 and paid %}`
 //! - **Arithmetic**: `{{price * quantity}}`, `{{subtotal - discount}}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`

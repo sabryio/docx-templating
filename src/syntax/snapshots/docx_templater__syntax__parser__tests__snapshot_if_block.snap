@@ -26,6 +26,7 @@ expression: nodes
                     },
                 ),
             ],
+            elif_branches: [],
             else_branch: None,
             span: Span {
                 part: "<input>",

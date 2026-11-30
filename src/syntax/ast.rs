@@ -69,11 +69,24 @@ pub struct IfNode {
     /// Nodes to render if condition is truthy.
     pub then_branch: Vec<Node>,
 
+    /// Optional `elif` branches, in source order.
+    pub elif_branches: Vec<ElifBranch>,
+
     /// Optional else branch nodes.
     pub else_branch: Option<Vec<Node>>,
 
     /// Source location of the entire if block.
     pub span: Span,
+}
+
+/// One `elif` branch of a conditional.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElifBranch {
+    /// The branch condition.
+    pub condition: Expression,
+
+    /// Nodes to render when the condition is truthy.
+    pub body: Vec<Node>,
 }
 
 /// Loop block node: `{% for item in iterable %}...{% endfor %}`.

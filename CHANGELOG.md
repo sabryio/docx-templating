@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Else if chains
+
+- ✅ **`{% elif %}` branches.** `{% if status == "open" %}Open{% elif status == "pending" %}Pending{% else %}Unknown{% endif %}` now works. Conditions run in order and the first true branch wins.
+- ✅ **Every placement form.** Inline chains stay in one paragraph, and chains that span paragraphs or table rows remove every unused tag and branch with no empty lines or rows left behind.
+- ✅ **Lazy branch selection.** A later branch is not evaluated once an earlier one wins, so a comparison or arithmetic expression that would fail on its own never runs.
+- ✅ **Clear placement errors.** An `{% elif %}` without an open `if` reports `BindingError::UnexpectedTag`, and an `{% elif %}` after `{% else %}` reports `BindingError::MultipleTagsInBlock` when the template loads.
+- **Tests:** parser unit tests for the chain shape, a new parser snapshot, and `tests/expressions.rs` cases for inline, multi-paragraph and table-row chains, nesting, arithmetic conditions, lazy evaluation and the error cases.
+
 ### Added: Arithmetic expressions
 
 - ✅ **Arithmetic in placeholders and conditions.** `{{price * quantity}}`, `{{subtotal - discount}}`, `{{(price + tax) * 2}}` and `{% if price * quantity > 100 %}` now work with `+`, `-`, `*`, `/` and `%`.

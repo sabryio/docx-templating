@@ -29,7 +29,7 @@ Every phase of the roadmap is now implemented. The main document is always rende
 
 - **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
 - **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
-- **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
+- **Conditionals:** `{% if condition %} ... {% elif condition %} ... {% else %} ... {% endif %}`
 - **Arithmetic:** `{{price * quantity}}`, `{{subtotal - discount}}`, `{{(price + tax) * quantity | fixed: 2}}`
 - **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
 - **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
@@ -209,6 +209,43 @@ Welcome back, {{user.name}}!
 ```
 
 When the condition is true, the tag paragraphs are removed and the body paragraph is kept with variables substituted. When false, all paragraphs in the block are removed - no empty lines are left behind.
+
+#### Else if chains
+
+`{% elif %}` adds more branches, tried in order until one is true. When none
+match, the `{% else %}` branch runs, if there is one:
+
+```
+{% if status == "open" %}Open
+{% elif status == "pending" %}Pending
+{% elif status == "closed" %}Closed
+{% else %}Unknown{% endif %}
+```
+
+```
+{% if total > 100 %}
+
+
+Large order
+
+{% elif total > 10 %}
+
+Medium order
+
+{% else %}
+
+Small order
+
+{% endif %}
+```
+
+The same rules as `if` apply: inline chains live in one paragraph, chains that
+span paragraphs or table rows remove every unused tag and branch, and every
+condition can combine comparisons, boolean logic and arithmetic. Conditions are
+evaluated from top to bottom and evaluation stops at the first true one, so a
+later branch that would fail on its own never runs. An `{% elif %}` without an
+open `if`, or an `{% elif %}` after `{% else %}`, is rejected when the template
+loads.
 
 #### Comparisons and boolean logic
 
