@@ -540,6 +540,15 @@ Block tags MUST be properly nested. `{% if %}` MUST close with `{% endif %}` bef
 **BR-005: Else Placement**  
 `{% else %}` tags MUST appear only inside `{% if %}` blocks, after the if condition and before `{% endif %}`. Orphaned else tags produce syntax errors.
 
+**BR-006: Filter Syntax**  
+A value expression MAY apply filters after a pipe: `{{name | upper}}`. A filter argument follows a colon as a quoted string or a bare token: `{{nickname | default: "friend"}}`, `{{amount | round: 2}}`. Filters may chain: `{{name | trim | upper}}`.
+
+**BR-007: Filter Evaluation Order**  
+Filters apply left to right, each receiving the result of the one before it. An unregistered filter produces `RenderError::UnknownFilter`. A filter that rejects its value produces `RenderError::FilterFailed` with the reason. Both errors name the filter and the DOCX part.
+
+**BR-008: Missing Values With Filters**  
+A missing path resolves to null when at least one filter is present, so `default` can supply a fallback. A bare missing path still follows `MissingValuePolicy`.
+
 ---
 
 ### 3.2 Path Resolution Rules
@@ -2009,15 +2018,15 @@ context = json!({
 - Increases API surface area
 - What's the standard library of filters?
 
-**Current Decision:** NOT in v1.0. Users handle formatting in Rust before rendering.
-
-**Future Consideration:** Could add in v2.0 with trait-based plugin system:
+**Current Decision:** Implemented. Templates support `{{name | upper}}` and custom filters registered on `TemplateOptions`. The built in filters are `upper`, `lower`, `trim`, `default`, `len` and `join`. A filter is a closure over the current value and its optional argument, so no separate trait object is required:
 
 ```rust
-trait Filter {
-    fn apply(&self, input: &Value) -> Result<String>;
-}
+let options = TemplateOptions::default().filter("shout", |value, _| {
+    // transform value
+});
 ```
+
+**Future Consideration:** More built in filters for dates and currency formatting can be added without changing the syntax. A filter that produces text for a specific locale can be registered by the caller today.
 
 ---
 

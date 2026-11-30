@@ -8,7 +8,7 @@ use winnow::{
     ascii::{alpha1, dec_uint, space0, space1},
     combinator::{alt, delimited, opt, preceded, repeat, separated, terminated},
     stream::{LocatingSlice, Location},
-    token::{take_till, take_until, take_while},
+    token::{one_of, take_till, take_until, take_while},
 };
 
 use super::{SyntaxError, ast::*, span::Span};
@@ -103,9 +103,9 @@ fn variable_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Node> {
     }))
 }
 
-/// Parse an expression (path or `not path`).
+/// Parse an expression (a path with optional filters, or `not expression`).
 fn expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
-    alt((not_expression_parser, path_expression_parser)).parse_next(input)
+    alt((not_expression_parser, filtered_expression_parser)).parse_next(input)
 }
 
 /// Parse `not expression`.
@@ -113,6 +113,71 @@ fn not_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expr
     preceded(("not", space1), expression_parser)
         .map(|expr| Expression::Not(Box::new(expr)))
         .parse_next(input)
+}
+
+/// Parse a path followed by zero or more `| filter` calls.
+fn filtered_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let value = path_expression_parser.parse_next(input)?;
+    let filters: Vec<FilterCall> = repeat(
+        0..,
+        preceded(delimited(space0, '|', space0), filter_call_parser),
+    )
+    .parse_next(input)?;
+
+    if filters.is_empty() {
+        Ok(value)
+    } else {
+        Ok(Expression::Filter(FilterExpression {
+            value: Box::new(value),
+            filters,
+        }))
+    }
+}
+
+/// Parse one filter: `name` or `name: argument`.
+fn filter_call_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<FilterCall> {
+    let name = filter_name_parser.parse_next(input)?;
+    let argument = opt(preceded(
+        delimited(space0, ':', space0),
+        filter_argument_parser,
+    ))
+    .parse_next(input)?;
+
+    Ok(FilterCall { name, argument })
+}
+
+/// Parse a filter name: letters, digits and underscores, with no `@` prefix.
+fn filter_name_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    (
+        alt((alpha1, "_")),
+        take_while(0.., |c: char| c.is_alphanumeric() || c == '_'),
+    )
+        .take()
+        .map(|s: &str| s.to_string())
+        .parse_next(input)
+}
+
+/// Parse a filter argument as a quoted string or a bare token.
+fn filter_argument_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    alt((quoted_argument_parser, bare_argument_parser)).parse_next(input)
+}
+
+/// Parse a quoted argument. Both quote styles are accepted, and the text runs
+/// to the matching quote.
+fn quoted_argument_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    let quote = one_of(('"', '\'')).parse_next(input)?;
+    let text = take_while(0.., move |c: char| c != quote).parse_next(input)?;
+    one_of(quote).parse_next(input)?;
+    Ok(text.to_owned())
+}
+
+/// Parse an unquoted argument such as `2`, `de_DE` or `false`.
+fn bare_argument_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
+    take_while(1.., |c: char| {
+        !c.is_whitespace() && !matches!(c, '|' | '}' | '%' | ':')
+    })
+    .map(|text: &str| text.to_owned())
+    .parse_next(input)
 }
 
 /// Parse a path expression.
@@ -409,6 +474,103 @@ mod tests {
             },
             _ => panic!("Expected Variable node"),
         }
+    }
+
+    #[test]
+    fn test_parse_filter() {
+        let expression = parse_expression("name | upper").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                assert!(matches!(filter.value.as_ref(), Expression::Path(_)));
+                assert_eq!(filter.filters.len(), 1);
+                assert_eq!(filter.filters[0].name, "upper");
+                assert!(filter.filters[0].argument.is_none());
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_with_double_quoted_argument() {
+        let expression = parse_expression("nickname | default: \"friend\"").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                assert_eq!(filter.filters[0].argument.as_deref(), Some("friend"));
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_with_single_quoted_argument() {
+        let expression = parse_expression("nickname | default: 'friend'").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                assert_eq!(filter.filters[0].argument.as_deref(), Some("friend"));
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_with_bare_argument() {
+        let expression = parse_expression("amount | round: 2").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                assert_eq!(filter.filters[0].argument.as_deref(), Some("2"));
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_chain() {
+        let expression = parse_expression("name | trim | upper").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                let names: Vec<&str> = filter
+                    .filters
+                    .iter()
+                    .map(|call| call.name.as_str())
+                    .collect();
+                assert_eq!(names, ["trim", "upper"]);
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_without_spaces() {
+        let expression = parse_expression("name|upper").unwrap();
+        assert!(matches!(expression, Expression::Filter(_)));
+    }
+
+    #[test]
+    fn test_parse_filter_in_a_condition() {
+        let nodes = parse("{% if name | len %}Yes{% endif %}").unwrap();
+        match &nodes[0] {
+            Node::If(if_node) => {
+                assert!(matches!(if_node.condition, Expression::Filter(_)));
+            }
+            other => panic!("Expected If node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_in_an_iterable() {
+        let nodes = parse("{% for item in items | default: [] %}{{item}}{% endfor %}").unwrap();
+        match &nodes[0] {
+            Node::For(for_node) => {
+                assert!(matches!(for_node.iterable, Expression::Filter(_)));
+            }
+            other => panic!("Expected For node, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_filter_without_a_name_fails() {
+        assert!(parse_expression("name |").is_err());
+        assert!(parse_expression("name | : value").is_err());
     }
 
     #[test]

@@ -8,6 +8,8 @@
 //! - **Variable replacement**: `{{user.name}}` with nested path support
 //! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`
+//! - **Filters**: `{{name | upper}}`, `{{nickname | default: "friend"}}`,
+//!   `{{items | len}}`, and custom filters on [`TemplateOptions`]
 //! - **Headers, footers, footnotes and endnotes**: opt in with
 //!   [`TemplateOptions::headers_and_footers`] and [`TemplateOptions::footnotes`]
 //! - **Safe XML handling**: Automatic escaping, no injection vulnerabilities
@@ -117,6 +119,7 @@ mod syntax;
 // Public API surface
 mod context;
 mod diagnostic;
+mod filters;
 mod options;
 mod rendered;
 mod template;
@@ -128,6 +131,7 @@ pub use domain::binding::BindingError;
 pub use domain::engine::RenderError;
 pub use domain::plan::PlanError;
 pub use error::{Error, Result, XmlError};
+pub use filters::{FilterError, FilterRegistry};
 pub use options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 pub use rendered::RenderedDocument;
 pub use template::{Template, render};

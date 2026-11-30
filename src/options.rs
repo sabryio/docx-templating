@@ -1,5 +1,9 @@
 //! Template rendering options and policies.
 
+use serde_json::Value;
+
+use crate::filters::{FilterError, FilterRegistry};
+
 /// Policy for handling missing values during rendering.
 ///
 /// Controls what happens when a variable path (e.g., `{{user.missing}}`)
@@ -84,6 +88,11 @@ pub struct TemplateOptions {
     /// When `false` (the default) `word/footnotes.xml` and
     /// `word/endnotes.xml` are copied into the output unchanged.
     pub footnotes: bool,
+    /// Filters available to the template.
+    ///
+    /// Starts with the built in filters `upper`, `lower`, `trim`, `default`,
+    /// `len` and `join`. Add or replace one with [`TemplateOptions::filter`].
+    pub filters: FilterRegistry,
 }
 
 impl TemplateOptions {
@@ -150,6 +159,36 @@ impl TemplateOptions {
         self.footnotes = process;
         self
     }
+
+    /// Register a filter for `{{value | name}}` and `{{value | name: "arg"}}`.
+    ///
+    /// A filter registered here replaces a built in filter with the same name.
+    /// The closure receives the current value and the optional argument written
+    /// after a colon, and returns the value for the next filter in the chain.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use docx_templater::{FilterError, TemplateOptions};
+    /// use serde_json::Value;
+    ///
+    /// let options = TemplateOptions::default().filter("shout", |value, _| {
+    ///     let text = value
+    ///         .as_str()
+    ///         .ok_or_else(|| FilterError::new("value is not a string"))?;
+    ///     Ok(Value::String(format!("{}!", text.to_uppercase())))
+    /// });
+    ///
+    /// assert!(options.filters.contains("shout"));
+    /// ```
+    #[must_use]
+    pub fn filter<F>(mut self, name: impl Into<String>, filter: F) -> Self
+    where
+        F: Fn(&Value, Option<&str>) -> Result<Value, FilterError> + Send + Sync + 'static,
+    {
+        self.filters.insert(name, filter);
+        self
+    }
 }
 
 impl Default for TemplateOptions {
@@ -160,6 +199,7 @@ impl Default for TemplateOptions {
             preserve_whitespace: true,
             headers_and_footers: false,
             footnotes: false,
+            filters: FilterRegistry::default(),
         }
     }
 }
@@ -238,5 +278,20 @@ mod tests {
             .footnotes(true);
         assert!(opts.headers_and_footers);
         assert!(opts.footnotes);
+    }
+
+    #[test]
+    fn default_options_carry_the_builtin_filters() {
+        let opts = TemplateOptions::default();
+        for name in ["upper", "lower", "trim", "default", "len", "join"] {
+            assert!(opts.filters.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn builder_registers_a_filter() {
+        let opts = TemplateOptions::default()
+            .filter("shout", |value, _| Ok(Value::String(format!("{value}!"))));
+        assert!(opts.filters.contains("shout"));
     }
 }

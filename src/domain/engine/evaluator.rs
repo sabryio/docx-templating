@@ -21,8 +21,11 @@ use crate::domain::document::projection::ProjectionError;
 use crate::domain::document::{Document, Element, Node, Role};
 use crate::domain::placement::{Placement, classify_block};
 use crate::domain::plan::{Edit, InlineFragment, NodePath, Plan, TextTarget};
+use crate::filters::FilterRegistry;
 use crate::options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
-use crate::syntax::ast::{Expression, ForNode, IfNode, Node as AstNode, Path, PathSegment};
+use crate::syntax::ast::{
+    Expression, FilterCall, ForNode, IfNode, Node as AstNode, Path, PathSegment,
+};
 
 use super::conversion::{type_name, value_to_string};
 use super::error::RenderError;
@@ -99,10 +102,22 @@ impl<'a> EvalScope<'a> {
         }
     }
 
-    fn child(&self, item: LoopItem<'a>) -> Self {
-        let mut items = self.items.clone();
+    /// Push an item that may be shorter lived than the items above it.
+    ///
+    /// A filtered iterable is owned by the loop that evaluates it, so its
+    /// values are borrowed only for that loop body.
+    fn child<'b>(&'b self, item: LoopItem<'b>) -> EvalScope<'b> {
+        let mut items = Vec::with_capacity(self.items.len() + 1);
+        for existing in &self.items {
+            items.push(LoopItem {
+                name: existing.name.clone(),
+                value: existing.value,
+                index: existing.index,
+                len: existing.len,
+            });
+        }
         items.push(item);
-        Self {
+        EvalScope {
             root: self.root,
             items,
         }
@@ -161,24 +176,28 @@ fn meta_value(name: &str, item: &LoopItem<'_>) -> Result<Value, RenderError> {
     }
 }
 
-/// A resolved iterable, borrowed from the context or empty.
-#[derive(Debug, Clone, Copy)]
+/// A resolved iterable: borrowed from the context, owned after a filter, or
+/// empty.
+#[derive(Debug, Clone)]
 enum Iterable<'a> {
     Borrowed(&'a [Value]),
+    Owned(Vec<Value>),
     Empty,
 }
 
 impl<'a> Iterable<'a> {
-    fn len(self) -> usize {
+    fn len(&self) -> usize {
         match self {
             Iterable::Borrowed(items) => items.len(),
+            Iterable::Owned(items) => items.len(),
             Iterable::Empty => 0,
         }
     }
 
-    fn iter(self) -> std::slice::Iter<'a, Value> {
+    fn iter(&self) -> std::slice::Iter<'_, Value> {
         match self {
             Iterable::Borrowed(items) => items.iter(),
+            Iterable::Owned(items) => items.iter(),
             Iterable::Empty => [].iter(),
         }
     }
@@ -292,6 +311,7 @@ struct Evaluator<'a> {
     bound: &'a BoundTemplate,
     context: &'a Context,
     options: Options,
+    filters: &'a FilterRegistry,
     special_rows: Vec<SpecialRow>,
 }
 
@@ -300,13 +320,14 @@ impl<'a> Evaluator<'a> {
         document: &'a Document,
         bound: &'a BoundTemplate,
         context: &'a Context,
-        options: &TemplateOptions,
+        options: &'a TemplateOptions,
     ) -> Self {
         Self {
             document,
             bound,
             context,
             options: Options::from(options),
+            filters: &options.filters,
             special_rows: find_special_rows(bound),
         }
     }
@@ -707,15 +728,61 @@ impl<'a> Evaluator<'a> {
         scope: &EvalScope<'_>,
     ) -> Result<Value, RenderError> {
         match expression {
-            Expression::Path(path) => Ok(scope
-                .resolve(path)?
-                .map(|resolved| resolved.value().clone())
+            Expression::Path(_) | Expression::Filter(_) => Ok(self
+                .evaluate_value(expression, scope)?
                 .unwrap_or(Value::Null)),
             Expression::Not(inner) => {
                 let value = self.evaluate_condition(inner, scope)?;
                 Ok(Value::Bool(!is_truthy(&value)))
             }
         }
+    }
+
+    /// Evaluate a value expression, applying any filters in source order.
+    ///
+    /// A missing path becomes `Null` when filters are present, so a filter such
+    /// as `default` can supply a replacement. A bare missing path stays `None`
+    /// and is handled by the missing value policy at the call site.
+    fn evaluate_value(
+        &self,
+        expression: &Expression,
+        scope: &EvalScope<'_>,
+    ) -> Result<Option<Value>, RenderError> {
+        match expression {
+            Expression::Path(path) => Ok(scope
+                .resolve(path)?
+                .map(|resolved| resolved.value().clone())),
+            Expression::Filter(filter) => {
+                let Expression::Path(path) = filter.value.as_ref() else {
+                    return Err(self.invalid("a filter applies to a path"));
+                };
+                let mut value = match scope.resolve(path)? {
+                    Some(resolved) => resolved.value().clone(),
+                    None => Value::Null,
+                };
+                for call in &filter.filters {
+                    value = self.apply_filter(call, value)?;
+                }
+                Ok(Some(value))
+            }
+            Expression::Not(_) => Err(self.invalid("'not' is not supported in a value")),
+        }
+    }
+
+    /// Run one filter on a value.
+    fn apply_filter(&self, call: &FilterCall, value: Value) -> Result<Value, RenderError> {
+        let filter = self
+            .filters
+            .get(&call.name)
+            .ok_or_else(|| RenderError::UnknownFilter {
+                name: call.name.clone(),
+                part: Some(self.bound.part().to_owned()),
+            })?;
+        filter(&value, call.argument.as_deref()).map_err(|error| RenderError::FilterFailed {
+            name: call.name.clone(),
+            message: error.to_string(),
+            part: Some(self.bound.part().to_owned()),
+        })
     }
 
     fn fragments(
@@ -725,13 +792,17 @@ impl<'a> Evaluator<'a> {
     ) -> Result<Vec<InlineFragment>, RenderError> {
         let path = match expression {
             Expression::Path(path) => path,
+            Expression::Filter(filter) => match filter.value.as_ref() {
+                Expression::Path(path) => path,
+                _ => return Err(self.invalid("a filter applies to a path")),
+            },
             Expression::Not(_) => {
                 return Err(self.invalid("'not' is not supported in a variable placeholder"));
             }
         };
 
-        let text = match scope.resolve(path)? {
-            Some(resolved) => value_to_string(resolved.value())?,
+        let text = match self.evaluate_value(expression, scope)? {
+            Some(value) => value_to_string(&value)?,
             None => match self.options.missing {
                 MissingValuePolicy::Error => {
                     return Err(RenderError::MissingValue {
@@ -769,21 +840,40 @@ impl<'a> Evaluator<'a> {
         expression: &Expression,
         scope: &EvalScope<'b>,
     ) -> Result<Iterable<'b>, RenderError> {
-        let path = match expression {
-            Expression::Path(path) => path,
-            Expression::Not(_) => return Err(self.invalid("'not' is not a valid iterable")),
-        };
-
-        match scope.resolve(path)? {
-            None => Ok(Iterable::Empty),
-            Some(Resolved::Borrowed(Value::Null)) => Ok(Iterable::Empty),
-            Some(Resolved::Borrowed(Value::Array(items))) => Ok(Iterable::Borrowed(items)),
-            Some(Resolved::Owned(Value::Null)) => Ok(Iterable::Empty),
-            Some(other) => Err(RenderError::ExpectedIterable {
-                path: format_path(path),
-                actual: type_name(other.value()).to_owned(),
-                part: Some(self.bound.part().to_owned()),
-            }),
+        match expression {
+            Expression::Path(path) => match scope.resolve(path)? {
+                None => Ok(Iterable::Empty),
+                Some(Resolved::Borrowed(Value::Null)) => Ok(Iterable::Empty),
+                Some(Resolved::Borrowed(Value::Array(items))) => Ok(Iterable::Borrowed(items)),
+                Some(Resolved::Owned(Value::Null)) => Ok(Iterable::Empty),
+                Some(other) => Err(RenderError::ExpectedIterable {
+                    path: format_path(path),
+                    actual: type_name(other.value()).to_owned(),
+                    part: Some(self.bound.part().to_owned()),
+                }),
+            },
+            Expression::Filter(filter) => {
+                let Expression::Path(path) = filter.value.as_ref() else {
+                    return Err(self.invalid("a filter applies to a path"));
+                };
+                let mut value = match scope.resolve(path)? {
+                    Some(resolved) => resolved.value().clone(),
+                    None => Value::Null,
+                };
+                for call in &filter.filters {
+                    value = self.apply_filter(call, value)?;
+                }
+                match value {
+                    Value::Null => Ok(Iterable::Empty),
+                    Value::Array(items) => Ok(Iterable::Owned(items)),
+                    other => Err(RenderError::ExpectedIterable {
+                        path: format_path(path),
+                        actual: type_name(&other).to_owned(),
+                        part: Some(self.bound.part().to_owned()),
+                    }),
+                }
+            }
+            Expression::Not(_) => Err(self.invalid("'not' is not a valid iterable")),
         }
     }
 

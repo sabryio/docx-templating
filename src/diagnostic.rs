@@ -406,6 +406,14 @@ impl Detail {
             RenderError::CannotConvertToText { value_type } => Self::default().help(format!(
                 "{value_type} has no text form; render a string, number or boolean instead"
             )),
+            RenderError::UnknownFilter { name, part } => Self::for_optional_part(part.as_deref())
+                .help(format!(
+                    "no filter called '{name}' is registered; register one with TemplateOptions::filter"
+                )),
+            RenderError::FilterFailed { name, message, part } => {
+                Self::for_optional_part(part.as_deref())
+                    .help(format!("filter '{name}' reported: {message}"))
+            }
             RenderError::UnsupportedBlockPlacement { part, .. } => {
                 Self::for_optional_part(part.as_deref())
                     .help("move the block so it covers whole paragraphs or whole table rows")

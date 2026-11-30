@@ -28,6 +28,7 @@ Every phase of the roadmap is now implemented. The main document is always rende
 ## Features
 
 - **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
+- **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
 - **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
 - **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
@@ -74,6 +75,63 @@ Hello {{user.name}}!
 Invoice #{{invoice.number}}
 First tag: {{tags.0}}
 ```
+
+### Filters
+
+A filter changes a value before it is inserted. Write it after a pipe, and chain
+filters left to right. A filter can take one argument after a colon.
+
+```
+{{user.name | upper}}
+{{nickname | default: "friend"}}
+{{items | len}}
+{{tags | join: ", "}}
+{{user.name | trim | upper}}
+```
+
+The built in filters are:
+
+| Filter | Effect |
+| --- | --- |
+| `upper` | Upper case a string or scalar |
+| `lower` | Lower case a string or scalar |
+| `trim` | Remove leading and trailing whitespace |
+| `default: "text"` | Replace a missing or null value |
+| `len` | Length of a string, array or object |
+| `join: ", "` | Join an array into text, comma and space by default |
+
+Filters also work in conditions and loop iterables:
+
+```
+{% if items | len %}We have items.{% endif %}
+{% for tag in tags | default: "none" %}{{tag | upper}}{% endfor %}
+```
+
+A missing path becomes null, so `default` can supply a fallback. Without a
+filter, a missing path still follows the missing value policy.
+
+Register or replace a filter on the options. The closure receives the current
+value and the optional argument:
+
+```rust
+use docx_templater::{FilterError, Template, TemplateOptions};
+use serde_json::Value;
+
+let options = TemplateOptions::default().filter("shout", |value, _| {
+    let text = value
+        .as_str()
+        .ok_or_else(|| FilterError::new("value is not a string"))?;
+    Ok(Value::String(format!("{}!", text.to_uppercase())))
+});
+
+let output = Template::from_path("template.docx")?
+    .with_options(options)
+    .render(&data)?;
+```
+
+An unknown filter reports `RenderError::UnknownFilter`, and a filter that rejects
+its value reports `RenderError::FilterFailed` with the reason. Both name the
+filter and the DOCX part.
 
 ### Conditionals
 

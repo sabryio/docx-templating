@@ -59,6 +59,26 @@ pub enum RenderError {
         value_type: String,
     },
 
+    /// A filter named in the template is not registered.
+    #[error("unknown filter '{name}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    UnknownFilter {
+        /// The filter name as written in the template.
+        name: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// A filter rejected the value it received.
+    #[error("filter '{name}' failed: {message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    FilterFailed {
+        /// The filter name as written in the template.
+        name: String,
+        /// The reason reported by the filter.
+        message: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
     /// Block placement is not supported in DOCX structure.
     #[error("unsupported block placement: {message}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     UnsupportedBlockPlacement {

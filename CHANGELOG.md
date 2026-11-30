@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Filters
+
+- ? **Filters transform a value before it is inserted.** `{{name | upper}}` changes a placeholder, `{{nickname | default: "friend"}}` supplies a fallback, `{{tags | join: ", "}}` formats an array, and chains such as `{{name | trim | upper}}` apply left to right.
+- ? **Six built in filters:** `upper`, `lower`, `trim`, `default: "text"`, `len` and `join: ", "`. `default` replaces a missing or null value, so a missing path becomes null before the filter runs.
+- ? **Filters work in conditions and iterables.** `{% if items | len %}` tests the filtered value, and `{% for item in items | reverse %}` iterates over the filtered value, including a custom filter that returns an array.
+- ? **Custom filters are registered on `TemplateOptions`.** `TemplateOptions::default().filter("shout", closure)` accepts a closure over the current value and the optional argument, and `FilterRegistry` exposes `insert`, `get`, `contains`, `remove`, `len` and `is_empty`.
+- ? **Typed filter errors.** `RenderError::UnknownFilter` names an unregistered filter, and `RenderError::FilterFailed` carries the reason from a filter. Both include the DOCX part and render a help line in `Template::diagnostic`.
+- **Tests:** `tests/filters.rs` covers each built in filter, chains, default with a missing path and with null, len and join, filters in a condition, filters in a loop body, a custom filter on an iterable, custom filter registration, both error variants, the missing value policy when no filter is present, and filters in a header.
+
 ### Added: Multi part templates
 
 - ✅ **Headers, footers, footnotes and endnotes are templated when enabled.** `TemplateOptions::headers_and_footers(true)` renders `word/header*.xml` and `word/footer*.xml`, and `TemplateOptions::footnotes(true)` renders `word/footnotes.xml` and `word/endnotes.xml`. Both are off by default, so existing templates render exactly as before and every other part is copied through unchanged.

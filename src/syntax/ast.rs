@@ -111,6 +111,33 @@ pub enum Expression {
 
     /// Logical negation: `not expression`.
     Not(Box<Expression>),
+
+    /// A path with one or more filters: `name | upper`, `price | format: "0.00"`.
+    Filter(FilterExpression),
+}
+
+/// A value expression with a chain of filters.
+///
+/// Filters apply left to right, each receiving the result of the one before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterExpression {
+    /// The value the first filter receives.
+    pub value: Box<Expression>,
+
+    /// The filters to apply, in source order.
+    pub filters: Vec<FilterCall>,
+}
+
+/// One filter in a chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterCall {
+    /// The filter name, such as `upper` or `default`.
+    pub name: String,
+
+    /// The optional argument written after a colon, already unquoted.
+    ///
+    /// For `{{name | default: "friend"}}` this is `Some("friend")`.
+    pub argument: Option<String>,
 }
 
 /// A path expression for accessing data in the context.
@@ -197,6 +224,32 @@ mod tests {
                 _ => panic!("Expected Path inside Not"),
             },
             _ => panic!("Expected Not expression"),
+        }
+    }
+
+    #[test]
+    fn test_expression_filter() {
+        let expr = Expression::Filter(FilterExpression {
+            value: Box::new(Expression::Path(Path::field("name"))),
+            filters: vec![
+                FilterCall {
+                    name: "trim".to_owned(),
+                    argument: None,
+                },
+                FilterCall {
+                    name: "default".to_owned(),
+                    argument: Some("friend".to_owned()),
+                },
+            ],
+        });
+
+        match expr {
+            Expression::Filter(filter) => {
+                assert_eq!(filter.filters.len(), 2);
+                assert_eq!(filter.filters[1].name, "default");
+                assert_eq!(filter.filters[1].argument.as_deref(), Some("friend"));
+            }
+            _ => panic!("Expected Filter expression"),
         }
     }
 }
