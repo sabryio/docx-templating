@@ -231,6 +231,7 @@ fn classify(name: &str) -> Role {
         "tcPr" => Role::CellProps,
         "sectPr" => Role::SectionProps,
         "sdt" | "sdtContent" | "customXml" | "ins" => Role::BlockContainer,
+        "hdr" | "ftr" | "footnotes" | "endnotes" | "footnote" | "endnote" => Role::BlockContainer,
         "hyperlink" | "smartTag" | "fldSimple" => Role::InlineContainer,
         _ => Role::Opaque,
     }

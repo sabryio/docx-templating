@@ -4,8 +4,10 @@ use crate::Result;
 use crate::adapters::docx::{parse_part, serialize};
 use crate::context::IntoContext;
 use crate::diagnostic::{Diagnostic, View};
-use crate::docx::parts::DOCUMENT;
-use crate::domain::binding::{BoundTemplate, bind};
+use crate::docx::parts::{
+    DOCUMENT, is_endnotes, is_footer, is_footnotes, is_header, is_main_document,
+};
+use crate::domain::binding::{BoundTemplate, bind, text_view};
 use crate::domain::document::Document;
 use crate::domain::engine::{RenderError, evaluate};
 use crate::domain::plan::apply;
@@ -72,13 +74,38 @@ pub struct Template<S: PackageSource = ZipPackageSource> {
     options: TemplateOptions,
     document: Document,
     bound: BoundTemplate,
+    secondary: Vec<SecondaryPart>,
+}
+
+/// A header, footer, footnotes or endnotes part kept as raw bytes.
+///
+/// These parts are parsed and bound only when
+/// [`TemplateOptions::headers_and_footers`] or
+/// [`TemplateOptions::footnotes`] turns them on. A template that keeps its
+/// placeholders in the body never pays for them, and a placeholder-looking
+/// sequence in a disabled part cannot fail the load.
+struct SecondaryPart {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+impl SecondaryPart {
+    /// Parse and bind the part.
+    fn load(&self) -> Result<(Document, BoundTemplate)> {
+        let document = parse_part(&self.bytes, &self.name).map_err(crate::error::XmlError::from)?;
+        let bound = bind(&document, &self.name)?;
+        Ok((document, bound))
+    }
 }
 
 impl<S: PackageSource + std::fmt::Debug> std::fmt::Debug for Template<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&str> = vec![DOCUMENT];
+        names.extend(self.secondary.iter().map(|part| part.name.as_str()));
         f.debug_struct("Template")
             .field("source", &self.source)
             .field("options", &self.options)
+            .field("parts", &names)
             .field("paragraphs", &self.bound.paragraphs().len())
             .field("blocks", &self.bound.blocks().len())
             .finish()
@@ -144,20 +171,32 @@ impl<S: PackageSource> Template<S> {
         let part_names = source.part_names()?;
         crate::docx::validate_package(&part_names)?;
 
-        // Read document.xml
+        // The main document is parsed and bound at load time. Headers,
+        // footers, footnotes and endnotes stay as bytes until an option asks
+        // for them.
         let doc_xml = source.read_part(DOCUMENT)?.ok_or_else(|| {
-            crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_string())
+            crate::package::PackageError::MissingRequiredPart(DOCUMENT.to_owned())
         })?;
-
-        // Parse the part into a lossless tree, then bind the template syntax.
         let document = parse_part(&doc_xml, DOCUMENT).map_err(crate::error::XmlError::from)?;
         let bound = bind(&document, DOCUMENT)?;
+
+        let mut secondary = Vec::new();
+        for name in part_names.iter().filter(|name| is_secondary_part(name)) {
+            let bytes = source
+                .read_part(name)?
+                .ok_or_else(|| crate::package::PackageError::MissingRequiredPart(name.clone()))?;
+            secondary.push(SecondaryPart {
+                name: name.clone(),
+                bytes,
+            });
+        }
 
         Ok(Self {
             source,
             options: TemplateOptions::default(),
             document,
             bound,
+            secondary,
         })
     }
 
@@ -204,14 +243,35 @@ impl<S: PackageSource> Template<S> {
     /// ```
     #[must_use]
     pub fn diagnostic(&self, error: &Error) -> Diagnostic {
+        let primary = Diagnostic::with_view(error, &self.primary_view());
+        if primary.line().is_some() {
+            return primary;
+        }
+
+        for part in &self.secondary {
+            let Ok(document) = parse_part(&part.bytes, &part.name) else {
+                continue;
+            };
+            let (text, paragraphs) = text_view(&document, &part.name);
+            let view = View::new(&part.name, &text, &paragraphs);
+            let diagnostic = Diagnostic::with_view(error, &view);
+            if diagnostic.line().is_some() {
+                return diagnostic;
+            }
+        }
+
+        primary
+    }
+
+    /// A diagnostic view of the main document part.
+    fn primary_view(&self) -> View {
         let paragraphs: Vec<_> = self
             .bound
             .paragraphs()
             .iter()
             .map(|paragraph| paragraph.text_start..paragraph.text_end)
             .collect();
-        let view = View::new(self.bound.part(), self.bound.text(), &paragraphs);
-        Diagnostic::with_view(error, &view)
+        View::new(self.bound.part(), self.bound.text(), &paragraphs)
     }
 
     /// Render the template with the given context.
@@ -283,11 +343,11 @@ impl<S: PackageSource> Template<S> {
         writer: impl std::io::Write + std::io::Seek,
     ) -> Result<()> {
         let context = context.into_context()?;
+        let mut package = ZipPackageWriter::new(writer);
+        let mut written: Vec<&str> = Vec::with_capacity(1 + self.secondary.len());
 
-        // Evaluate the bound template into a resolved plan.
+        // The main document is always rendered.
         let plan = evaluate(&self.document, &self.bound, &context, &self.options)?;
-
-        // Apply the plan to a copy of the tree, then serialize the rendered part.
         let root = apply(self.document.root(), &plan, self.document.word_prefix())
             .map_err(RenderError::from)?;
         let rendered_document = Document::new(
@@ -296,23 +356,62 @@ impl<S: PackageSource> Template<S> {
             self.document.epilogue().to_vec(),
             self.document.word_prefix().to_owned(),
         );
-        let modified_xml = serialize(&rendered_document);
+        package.write_part(DOCUMENT, &serialize(&rendered_document))?;
+        written.push(DOCUMENT);
 
-        let mut package = ZipPackageWriter::new(writer);
+        // Render the secondary parts the options ask for.
+        for part in &self.secondary {
+            if !self.renders(&part.name) {
+                continue;
+            }
+            let (document, bound) = part.load()?;
+            let plan = evaluate(&document, &bound, &context, &self.options)?;
+            let root =
+                apply(document.root(), &plan, document.word_prefix()).map_err(RenderError::from)?;
+            let rendered_document = Document::new(
+                document.prolog().to_vec(),
+                root,
+                document.epilogue().to_vec(),
+                document.word_prefix().to_owned(),
+            );
+            package.write_part(&part.name, &serialize(&rendered_document))?;
+            written.push(&part.name);
+        }
 
-        // Write modified document.xml
-        package.write_part(DOCUMENT, &modified_xml)?;
-
-        // Copy all other parts verbatim
-        for part_name in self.source.part_names()? {
-            if part_name != DOCUMENT {
-                package.copy_part(&self.source, &part_name)?;
+        // Copy every part that was not rendered, including the parts whose
+        // processing is switched off.
+        for name in self.source.part_names()? {
+            if !written.contains(&name.as_str()) {
+                package.copy_part(&self.source, &name)?;
             }
         }
 
         package.finish()?;
         Ok(())
     }
+
+    /// Whether a part is rendered with the current options.
+    ///
+    /// The main document is always rendered. Headers and footers follow
+    /// [`TemplateOptions::headers_and_footers`], and footnotes and endnotes
+    /// follow [`TemplateOptions::footnotes`].
+    fn renders(&self, name: &str) -> bool {
+        if is_main_document(name) {
+            return true;
+        }
+        if is_header(name) || is_footer(name) {
+            return self.options.headers_and_footers;
+        }
+        if is_footnotes(name) || is_endnotes(name) {
+            return self.options.footnotes;
+        }
+        false
+    }
+}
+
+/// Whether a part other than the main document can hold template syntax.
+fn is_secondary_part(name: &str) -> bool {
+    is_header(name) || is_footer(name) || is_footnotes(name) || is_endnotes(name)
 }
 
 /// Load a template from a file and render it in one call.

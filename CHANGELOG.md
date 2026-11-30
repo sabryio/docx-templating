@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — Ergonomic public API
+### Added: Multi part templates
+
+- ✅ **Headers, footers, footnotes and endnotes are templated when enabled.** `TemplateOptions::headers_and_footers(true)` renders `word/header*.xml` and `word/footer*.xml`, and `TemplateOptions::footnotes(true)` renders `word/footnotes.xml` and `word/endnotes.xml`. Both are off by default, so existing templates render exactly as before and every other part is copied through unchanged.
+- ✅ **An enabled part takes the whole syntax.** Variable replacement, conditionals, paragraph loops, table row loops and split placeholders work in a header, footer, footnote or endnote exactly as they do in the body.
+- ✅ **A disabled part is never parsed.** Its bytes are copied verbatim, so a placeholder looking sequence in a part that is switched off cannot fail the load or the render.
+- ✅ **Errors name the part they came from.** A missing value or a bad placement in `word/header1.xml` reports that part, and `Template::diagnostic` points at the paragraph inside it.
+- **Tests:** `tests/multi_part.rs` covers the default passthrough, each option on its own, both together, a loop in a header, a missing value with the part name, a broken part that is disabled, a broken part that is enabled, and a diagnostic inside a header.
+
+### Added: Ergonomic public API
 
 - ✅ **`docx_templater::render` loads a template and renders it in one call.** `render("template.docx", &invoice)?` wraps `Template::from_path` and `Template::render` for a template rendered once. Load with `Template::from_path` when the same template is rendered several times, because loading is the expensive step.
 - ✅ **`Template::render` accepts more than a JSON value.** It takes `impl IntoContext`, implemented for `Context`, `serde_json::Value` and `&T where T: Serialize`, so `template.render(&invoice)` works without building a `Value` first. `Context` also implements `IntoContext`, `Serialize` and `Default`, which gives an empty object.

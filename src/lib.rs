@@ -8,6 +8,8 @@
 //! - **Variable replacement**: `{{user.name}}` with nested path support
 //! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`
+//! - **Headers, footers, footnotes and endnotes**: opt in with
+//!   [`TemplateOptions::headers_and_footers`] and [`TemplateOptions::footnotes`]
 //! - **Safe XML handling**: Automatic escaping, no injection vulnerabilities
 //! - **Typed context**: render accepts JSON or any borrowed `serde::Serialize` value
 //!
@@ -81,11 +83,15 @@
 //!
 //! ## Status
 //!
-//! **Current version: 0.8.0** - Phases 0 to 8 and 10 complete.
-//! Variable replacement, conditionals, paragraph loops, table-row loops, and
-//! hardening are production-ready. Headers, footers, footnotes and endnotes are
-//! not rendered yet: only `word/document.xml` is processed, and every other
-//! part is copied through unchanged.
+//! **Current version: 0.8.0** - every phase of the roadmap is implemented.
+//! Variable replacement, conditionals, paragraph loops, table-row loops,
+//! multi-part rendering and hardening are production-ready. The API is still
+//! being refined towards 1.0.
+//!
+//! The main document is always rendered. Headers, footers, footnotes and
+//! endnotes are rendered when
+//! [`TemplateOptions::headers_and_footers`] and [`TemplateOptions::footnotes`]
+//! ask for it; otherwise those parts are copied through unchanged.
 //!
 
 #![forbid(unsafe_code)]

@@ -4,7 +4,7 @@ A Rust library for generating Microsoft Word documents (`.docx`) from templates 
 
 ## Status: Under Active Development
 
-**Current Version:** 0.8.0 (Phases 0 to 8 and 10 complete)
+**Current Version:** 0.8.0 (all phases complete)
 
 This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
 
@@ -19,11 +19,11 @@ This library is in early development. The API is not yet stable and features are
 - ✅ **Phase 6:** Conditionals
 - ✅ **Phase 7:** Paragraph Loops
 - ✅ **Phase 8:** Table Loops and Nested Blocks
+- ✅ **Phase 9:** Headers, Footers, Footnotes and Endnotes
 - ✅ **Phase 10:** Hardening and Performance
 - ✅ **Pipeline rewrite:** lossless document tree, resolved plan tree, pure domain
-- ⬜ **Phase 9:** Headers, Footers, Footnotes and Endnotes
 
-Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; every other part is copied through unchanged.
+Every phase of the roadmap is now implemented. The main document is always rendered. Headers, footers, footnotes and endnotes are rendered when `TemplateOptions` asks for them; otherwise those parts are copied through unchanged.
 
 ## Features
 
@@ -47,10 +47,7 @@ Phase 9 is the remaining functional gap. Only `word/document.xml` is rendered; e
 - **Thread safe:** a loaded `Template` is `Send` and `Sync`, so one `Arc<Template>` can render on several threads
 - **Streaming output:** `Template::render_to_writer` writes the package to any `Write + Seek` sink, and `render` returns the bytes
 - **Compiler style errors:** `diagnose` and `Template::diagnostic` point a caret at the paragraph that failed, with a help line
-
-## Planned Features
-
-- **Multi-part processing:** Headers, footers, footnotes
+- **Multi-part templates:** placeholders, conditionals and loops work in headers, footers, footnotes and endnotes when the matching option is on
 
 ## Usage
 
@@ -227,6 +224,35 @@ let template = Template::from_path("template.docx")?
             .preserve_whitespace(false)
     );
 ```
+
+### Headers, Footers and Notes
+
+The main document is always templated. Headers, footers, footnotes and endnotes are copied through unchanged until an option turns them on:
+
+```rust
+use docx_templater::{Template, TemplateOptions};
+
+// Template headers and footers as well as the body
+let template = Template::from_path("template.docx")?
+    .with_options(TemplateOptions::default().headers_and_footers(true));
+
+// Template footnote and endnote parts
+let template = Template::from_path("template.docx")?
+    .with_options(TemplateOptions::default().footnotes(true));
+```
+
+Both options can be combined. Every enabled part takes the same syntax as the body, including loops, conditionals and split placeholders:
+
+```rust
+let template = Template::from_path("template.docx")?
+    .with_options(
+        TemplateOptions::default()
+            .headers_and_footers(true)
+            .footnotes(true)
+    );
+```
+
+A part that stays disabled is never parsed, so a placeholder looking sequence in it cannot fail the load or the render. An error inside an enabled part names that part, for example `word/header1.xml`, and `Template::diagnostic` points at the paragraph in it.
 
 ### Error Diagnostics
 

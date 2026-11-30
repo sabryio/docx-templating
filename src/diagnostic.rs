@@ -89,7 +89,7 @@ impl Diagnostic {
     }
 
     /// Build a diagnostic without a snippet.
-    fn from_error(error: &Error) -> Self {
+    pub(crate) fn from_error(error: &Error) -> Self {
         Self::build(error, None)
     }
 

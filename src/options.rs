@@ -73,6 +73,17 @@ pub struct TemplateOptions {
     /// Set to `false` to suppress the attribute entirely, letting Word apply
     /// its own whitespace-normalisation rules.
     pub preserve_whitespace: bool,
+    /// Whether headers and footers are templated.
+    ///
+    /// When `false` (the default) `word/header*.xml` and `word/footer*.xml`
+    /// are copied into the output unchanged, so a placeholder in a header
+    /// stays as written.
+    pub headers_and_footers: bool,
+    /// Whether footnotes and endnotes are templated.
+    ///
+    /// When `false` (the default) `word/footnotes.xml` and
+    /// `word/endnotes.xml` are copied into the output unchanged.
+    pub footnotes: bool,
 }
 
 impl TemplateOptions {
@@ -101,6 +112,44 @@ impl TemplateOptions {
         self.preserve_whitespace = preserve;
         self
     }
+
+    /// Set whether headers and footers are templated.
+    ///
+    /// Disabled by default. Enable it when the template puts placeholders in
+    /// a header or a footer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use docx_templater::TemplateOptions;
+    ///
+    /// let options = TemplateOptions::default().headers_and_footers(true);
+    /// assert!(options.headers_and_footers);
+    /// ```
+    #[must_use]
+    pub fn headers_and_footers(mut self, process: bool) -> Self {
+        self.headers_and_footers = process;
+        self
+    }
+
+    /// Set whether footnotes and endnotes are templated.
+    ///
+    /// Disabled by default. Enable it when the template puts placeholders in
+    /// a footnote or an endnote.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use docx_templater::TemplateOptions;
+    ///
+    /// let options = TemplateOptions::default().footnotes(true);
+    /// assert!(options.footnotes);
+    /// ```
+    #[must_use]
+    pub fn footnotes(mut self, process: bool) -> Self {
+        self.footnotes = process;
+        self
+    }
 }
 
 impl Default for TemplateOptions {
@@ -109,6 +158,8 @@ impl Default for TemplateOptions {
             missing_value_policy: MissingValuePolicy::Error,
             line_break_policy: LineBreakPolicy::default(),
             preserve_whitespace: true,
+            headers_and_footers: false,
+            footnotes: false,
         }
     }
 }
@@ -171,5 +222,21 @@ mod tests {
     fn builder_preserve_whitespace_true_is_explicit_set() {
         let opts = TemplateOptions::default().preserve_whitespace(true);
         assert!(opts.preserve_whitespace);
+    }
+
+    #[test]
+    fn secondary_parts_are_off_by_default() {
+        let opts = TemplateOptions::default();
+        assert!(!opts.headers_and_footers);
+        assert!(!opts.footnotes);
+    }
+
+    #[test]
+    fn builder_enables_secondary_parts() {
+        let opts = TemplateOptions::default()
+            .headers_and_footers(true)
+            .footnotes(true);
+        assert!(opts.headers_and_footers);
+        assert!(opts.footnotes);
     }
 }

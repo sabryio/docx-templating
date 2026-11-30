@@ -765,12 +765,14 @@ the evaluator.
 1. Load
    ├─ Read the ZIP archive (package adapter)
    ├─ Validate required parts exist (docx validation)
-   └─ Read word/document.xml
+   ├─ Read word/document.xml
+   └─ Keep the headers, footers, footnotes and endnotes as bytes
 
 2. Bind
    ├─ Parse the part into the lossless tree (docx adapter)
    ├─ Project runs into logical text (domain)
-   └─ Bind tags to positions, reject unsupported placements (domain)
+   ├─ Bind tags to positions, reject unsupported placements (domain)
+   └─ Repeat per secondary part when an option enables it
 
 3. Render
    ├─ Evaluate the bound template against the context (domain engine)
@@ -779,7 +781,7 @@ the evaluator.
    └─ Serialize the rendered part (docx adapter)
 
 4. Write
-   ├─ Write the rendered part (package adapter)
+   ├─ Write the rendered parts (package adapter)
    └─ Copy every other part verbatim (package adapter)
 ```
 
