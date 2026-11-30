@@ -140,6 +140,7 @@ impl Path {
     }
 
     /// Creates a simple field path.
+    #[cfg(test)]
     pub fn field(name: impl Into<String>) -> Self {
         Self {
             segments: vec![PathSegment::Field(name.into())],

@@ -112,7 +112,7 @@ impl<S: PackageSource> Template<S> {
         })?;
 
         // Parse the part into a lossless tree, then bind the template syntax.
-        let document = parse_part(&doc_xml, DOCUMENT).map_err(crate::xml::XmlError::from)?;
+        let document = parse_part(&doc_xml, DOCUMENT).map_err(crate::error::XmlError::from)?;
         let bound = bind(&document, DOCUMENT)?;
 
         Ok(Self {

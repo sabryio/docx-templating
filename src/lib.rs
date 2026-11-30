@@ -13,11 +13,18 @@
 //!
 //! ## Architecture
 //!
-//! The library is organized into four layers:
-//! 1. **Public API** - `Template`, `Context`, `RenderedDocument`
-//! 2. **Templating Layer** - Syntax parsing, AST, expression evaluation
-//! 3. **DOCX/XML Layer** - XML normalization, placeholder stitching, rewriting
-//! 4. **Package Layer** - ZIP/OPC reading, validation, writing
+//! The crate is a pipeline with typed boundaries:
+//!
+//! 1. **Domain** (`domain`) - the lossless document tree, template binding,
+//!    placement, resolved plan and evaluator. It never touches XML, ZIP or the
+//!    filesystem.
+//! 2. **Adapters** (`adapters`) - parse XML into the document model and write it
+//!    back, and read and write the DOCX package.
+//! 3. **Public API** - `Template`, `Context`, `RenderedDocument`, options and
+//!    errors.
+//!
+//! `tests/architecture.rs` enforces the boundary between the domain and the
+//! adapters.
 //!
 //! ## Example
 //!
@@ -56,31 +63,28 @@
 )]
 
 // Public modules
+pub mod docx;
 pub mod error;
+pub mod package;
 
-// Internal modules (will become public selectively)
+// Pipeline layers. The domain is pure; the adapters translate formats.
+mod adapters;
+mod api;
+mod domain;
+mod syntax;
+
+// Public API surface
 mod context;
 mod options;
 mod rendered;
 mod template;
 
-// New architecture layers (migrated in the document model pipeline work)
-mod adapters;
-mod api;
-mod domain;
-
-pub mod docx;
-pub mod engine;
-pub mod package;
-pub mod render;
-pub mod syntax;
-pub mod xml;
-
 // Public re-exports
-pub use context::Context;
+pub use context::{Context, ContextError};
 pub use domain::binding::BindingError;
+pub use domain::engine::RenderError;
 pub use domain::plan::PlanError;
-pub use error::{Error, Result};
+pub use error::{Error, Result, XmlError};
 pub use options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 pub use rendered::RenderedDocument;
 pub use template::Template;

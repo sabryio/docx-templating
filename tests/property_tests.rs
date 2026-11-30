@@ -4,14 +4,31 @@
 //! they may return `Ok` or a structured `Err`, but must never unwind.
 //!
 //! Groups:
-//! - **Parser**: `parse_template` on random printable strings with template syntax noise
-//! - **XML text-plane**: `extract_text_plane` on valid and malformed XML fragments
+//! - **Parser**: template binding on random printable strings with template syntax noise
+//! - **Document XML**: the loader on valid and malformed XML fragments
 //! - **ZIP loader**: `ZipPackageSource::from_bytes` on arbitrary byte slices
-//! - **Path resolver**: `Context::from_json` + path resolution on arbitrary JSON + path strings
+//! - **Path resolver**: `Context::from_json` + rendering on arbitrary JSON + path strings
 
-use docx_templater::{Context, package::ZipPackageSource, syntax};
+mod common;
+
+use docx_templater::{Context, package::ZipPackageSource};
 use proptest::prelude::*;
 use serde_json::Value;
+
+/// Wrap arbitrary text in a minimal `word/document.xml`.
+///
+/// The text is XML escaped, so the document stays well formed and binding sees
+/// the original characters.
+fn document_with_text(text: &str) -> Vec<u8> {
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">{escaped}</w:t></w:r></w:p></w:body></w:document>"#
+    )
+    .into_bytes()
+}
 
 // ---------------------------------------------------------------------------
 // T006 — Parser: parse_template never panics
@@ -44,39 +61,41 @@ fn arbitrary_template_string() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    /// `parse_template` must never panic on arbitrary printable input — it
-    /// may return `Ok(_)` or `Err(_)`, but must not unwind.
+    /// Template binding must never panic on arbitrary printable input. It may
+    /// return `Ok(_)` or a typed `Err(_)`, but must not unwind.
     #[test]
     fn parser_never_panics(input in arbitrary_template_string()) {
-        let _ = syntax::parse_template(&input);
+        let _ = common::template_from_document_xml(&document_with_text(&input));
     }
 
-    /// Strings with no `{{` or `{%` delimiters always parse successfully —
-    /// they are treated as plain text nodes.
+    /// Strings with no `{{` or `{%` delimiters always bind successfully — they
+    /// are treated as plain text nodes.
     #[test]
     fn plain_text_always_parses(input in arbitrary_printable_string()) {
         // Strip any accidental `{` or `%` from the generated string so it
         // contains no delimiter characters at all.
         let clean: String = input.chars().filter(|&c| c != '{' && c != '}' && c != '%').collect();
-        prop_assert!(syntax::parse_template(&clean).is_ok());
+        prop_assert!(common::template_from_document_xml(&document_with_text(&clean)).is_ok());
     }
 }
 
 // ---------------------------------------------------------------------------
-// T007 — XML text-plane: extract_text_plane never panics
+// T007 — Document XML: the loader never panics
 // ---------------------------------------------------------------------------
 
-/// Generates valid minimal XML fragments (always well-formed).
+/// Generates valid minimal XML fragments (always well-formed and free of
+/// template syntax, so binding succeeds).
 fn arbitrary_xml_fragment() -> impl Strategy<Value = Vec<u8>> {
     // Use a small vocabulary of valid Word-like XML fragments.
     prop_oneof![
         Just(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#.to_vec()),
         Just(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body></w:body></w:document>"#.to_vec()),
         arbitrary_printable_string().prop_map(|s| {
-            format!(
-                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:body></w:document>"#,
-                s.replace('<', "&lt;").replace('>', "&gt;").replace('&', "&amp;")
-            ).into_bytes()
+            let safe: String = s
+                .chars()
+                .filter(|&c| c != '{' && c != '}' && c != '%')
+                .collect();
+            document_with_text(&safe)
         }),
     ]
 }
@@ -87,18 +106,17 @@ fn arbitrary_bytes(max_len: usize) -> impl Strategy<Value = Vec<u8>> {
 }
 
 proptest! {
-    /// `extract_text_plane` on valid XML fragments must always return `Ok`.
+    /// Valid document XML must always load into a template.
     #[test]
-    fn text_plane_valid_xml_succeeds(xml in arbitrary_xml_fragment()) {
-        // Valid XML must always parse without error.
-        prop_assert!(docx_templater::xml::text_plane::extract_text_plane(&xml).is_ok());
+    fn document_xml_valid_loads(xml in arbitrary_xml_fragment()) {
+        prop_assert!(common::template_from_document_xml(&xml).is_ok());
     }
 
-    /// `extract_text_plane` on arbitrary bytes must never panic — it may
-    /// return `Ok` or a structured `Err`, but must not unwind.
+    /// Arbitrary bytes must never make the loader panic — it may return `Ok`
+    /// or a typed `Err`, but must not unwind.
     #[test]
-    fn text_plane_never_panics(input in arbitrary_bytes(1024)) {
-        let _ = docx_templater::xml::text_plane::extract_text_plane(&input);
+    fn document_loader_never_panics(input in arbitrary_bytes(1024)) {
+        let _ = common::template_from_document_xml(&input);
     }
 }
 
@@ -156,13 +174,13 @@ proptest! {
         path in arbitrary_path_string(),
     ) {
         let ctx = Context::from_json(value);
-        // Drive resolution through the public Template API to exercise the
-        // full path: parse path string → resolve against context.
-        // We use parse_template + a minimal render to avoid needing internal
-        // access — or just call the public syntax parser on the path expression.
+        // Drive resolution through the public Template API: bind a single
+        // placeholder, then render it against the arbitrary value.
         let template_str = format!("{{{{{}}}}}", path);
-        let _ = syntax::parse_template(&template_str);
-        // The context itself must never panic on construction.
-        let _ = ctx;
+        let template = common::template_from_document_xml(&document_with_text(&template_str))
+            .expect("a single placeholder must bind");
+        // Rendering may fail on a type mismatch or a missing value; it must
+        // never panic.
+        let _ = template.render(ctx);
     }
 }

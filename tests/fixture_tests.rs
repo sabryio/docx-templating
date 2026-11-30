@@ -142,106 +142,63 @@ fn fixture_package_round_trip_preserves_all_parts() {
     );
 }
 
-// ── Phase 2 — XML text-plane fixtures ────────────────────────────────────────
+// ── Document XML fixtures ────────────────────────────────────────────────────
 
-/// simple-text.xml: two adjacent runs — TextPlane must concatenate them.
-#[test]
-fn fixture_xml_simple_text_plane_concatenates_runs() {
-    use docx_templater::xml::text_plane::extract_text_plane;
-
-    let xml = common::load_xml_fixture("xml/simple-text.xml");
-    let plane = extract_text_plane(&xml).expect("extract_text_plane");
-
-    assert!(
-        plane.text.contains("Hello"),
-        "text plane must contain 'Hello'"
-    );
-    assert!(
-        plane.text.contains("World"),
-        "text plane must contain 'World'"
-    );
-    // The two runs should be stitched together — no separator gap other than space.
-    assert!(
-        plane.text.contains("Hello") && plane.text.contains("World"),
-        "both words should appear in the logical text"
+/// A document without template syntax must round trip byte identically, so the
+/// model preserves runs, whitespace and entity spelling.
+fn assert_document_round_trips(path: &str) {
+    let xml = common::load_xml_fixture(path);
+    let template = common::template_from_document_xml(&xml).expect("load document");
+    let rendered = template
+        .render(serde_json::json!({}))
+        .expect("render document");
+    assert_eq!(
+        common::extract_document_xml(&rendered),
+        String::from_utf8(xml).expect("fixture is UTF-8"),
+        "{path} must round trip byte identically"
     );
 }
 
-/// split-placeholder.xml: placeholder split across two runs is reconstructed.
+/// simple-text.xml: two adjacent runs survive untouched.
 #[test]
-fn fixture_xml_split_placeholder_reconstructs_full_token() {
-    use docx_templater::xml::text_plane::extract_text_plane;
+fn fixture_xml_simple_text_round_trips() {
+    assert_document_round_trips("xml/simple-text.xml");
+}
 
+/// split-placeholder.xml: a placeholder split across two runs is stitched and
+/// replaced.
+#[test]
+fn fixture_xml_split_placeholder_renders_across_runs() {
     let xml = common::load_xml_fixture("xml/split-placeholder.xml");
-    let plane = extract_text_plane(&xml).expect("extract_text_plane");
+    let template = common::template_from_document_xml(&xml).expect("load document");
+    let rendered = template
+        .render(serde_json::json!({"name": "Ada"}))
+        .expect("render document");
+    let output = common::extract_document_xml(&rendered);
 
     assert!(
-        plane.text.contains("{{name}}"),
-        "split placeholder must be stitched into '{{{{name}}}}', got: {:?}",
-        plane.text
+        output.contains(">Ada<"),
+        "split placeholder must be stitched and replaced: {output}"
     );
+    assert!(!output.contains("{{"), "no placeholders may remain");
 }
 
-/// whitespace.xml: leading and trailing spaces must be preserved in the plane.
+/// whitespace.xml: leading and trailing spaces survive untouched.
 #[test]
-fn fixture_xml_whitespace_preserved_in_text_plane() {
-    use docx_templater::xml::text_plane::extract_text_plane;
-
-    let xml = common::load_xml_fixture("xml/whitespace.xml");
-    let plane = extract_text_plane(&xml).expect("extract_text_plane");
-
-    assert!(
-        plane.text.starts_with(' ') || plane.text.contains(" leading"),
-        "leading spaces must be preserved, got: {:?}",
-        plane.text
-    );
-    assert!(
-        plane.text.ends_with(' ') || plane.text.contains("trailing "),
-        "trailing spaces must be preserved, got: {:?}",
-        plane.text
-    );
+fn fixture_xml_whitespace_round_trips() {
+    assert_document_round_trips("xml/whitespace.xml");
 }
 
-/// entities.xml: XML entities must be decoded into their logical characters.
+/// entities.xml: entity spelling survives untouched.
 #[test]
-fn fixture_xml_entities_decoded_in_text_plane() {
-    use docx_templater::xml::text_plane::extract_text_plane;
-
-    let xml = common::load_xml_fixture("xml/entities.xml");
-    let plane = extract_text_plane(&xml).expect("extract_text_plane");
-
-    // quick-xml decodes entities when reading text content.
-    assert!(
-        plane.text.contains('&'),
-        "& entity must be decoded, got: {:?}",
-        plane.text
-    );
-    assert!(
-        plane.text.contains('<') || plane.text.contains("tag"),
-        "< entity must be decoded or tag text present, got: {:?}",
-        plane.text
-    );
+fn fixture_xml_entities_round_trip() {
+    assert_document_round_trips("xml/entities.xml");
 }
 
-/// nested-table.xml: cell text is included in the TextPlane.
+/// nested-table.xml: cell text survives untouched.
 #[test]
-fn fixture_xml_nested_table_cell_text_in_plane() {
-    use docx_templater::xml::text_plane::extract_text_plane;
-
-    let xml = common::load_xml_fixture("xml/nested-table.xml");
-    let plane = extract_text_plane(&xml).expect("extract_text_plane");
-
-    assert!(
-        plane.text.contains("Cell A1"),
-        "cell A1 text must be in plane"
-    );
-    assert!(
-        plane.text.contains("Cell B2"),
-        "cell B2 text must be in plane"
-    );
-    // All four cells present.
-    assert!(plane.text.contains("Cell A2"));
-    assert!(plane.text.contains("Cell B1"));
+fn fixture_xml_nested_table_round_trips() {
+    assert_document_round_trips("xml/nested-table.xml");
 }
 
 // ── Phase 5 — Inline variable fixtures ───────────────────────────────────────

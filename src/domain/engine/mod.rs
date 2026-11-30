@@ -12,9 +12,6 @@
 //! - [`truthiness`] decides whether a value is true in a conditional.
 //! - [`evaluator`] owns scopes, coordinates and the resolved plan tree.
 
-// The evaluator is wired into the pipeline in the next ticket.
-#![allow(dead_code, unused_imports)]
-
 mod conversion;
 mod error;
 mod evaluator;
@@ -23,3 +20,5 @@ mod truthiness;
 
 pub use error::RenderError;
 pub(crate) use evaluator::evaluate;
+#[cfg(test)]
+pub(crate) use path::resolve_path;

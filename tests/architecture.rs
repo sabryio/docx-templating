@@ -80,3 +80,26 @@ fn adapters_do_not_reach_into_the_api() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters");
     assert_no_forbidden(&root, &["crate::api"]);
 }
+
+#[test]
+fn internal_modules_are_private() {
+    let lib = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+        .expect("read lib.rs");
+    let code = code_lines(&lib);
+
+    for module in ["domain", "adapters", "engine", "render", "xml", "syntax"] {
+        let public = format!("pub mod {module}");
+        assert!(
+            !code.contains(&public),
+            "lib.rs must not declare `{public}`; it is an internal module"
+        );
+    }
+
+    for module in ["docx", "error", "package"] {
+        let public = format!("pub mod {module}");
+        assert!(
+            code.contains(&public),
+            "lib.rs must keep `{public}` public because the public API exposes it"
+        );
+    }
+}

@@ -32,6 +32,7 @@ impl Span {
     }
 
     /// Creates a span covering the entire input.
+    #[cfg(test)]
     pub fn whole(part: impl Into<String>, len: usize) -> Self {
         Self {
             part: part.into(),
@@ -40,17 +41,14 @@ impl Span {
         }
     }
 
-    /// Creates a span from winnow's LocatingSlice indices.
-    pub fn from_range(part: impl Into<String>, start: usize, end: usize) -> Self {
-        Self::new(part, start, end)
-    }
-
     /// Returns the length of this span in bytes.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.end.saturating_sub(self.start)
     }
 
     /// Returns whether this span is empty.
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.start >= self.end
     }

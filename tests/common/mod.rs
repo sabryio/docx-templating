@@ -43,6 +43,33 @@ pub fn template_from_source(
     docx_templater::Template::from_source(source).expect("Failed to create template from source")
 }
 
+/// Build a minimal in-memory package around one `word/document.xml`.
+#[allow(dead_code)]
+pub fn source_from_document_xml(
+    document_xml: &[u8],
+) -> docx_templater::package::InMemoryPackageSource {
+    let mut source = docx_templater::package::InMemoryPackageSource::new();
+    source.add_part(
+        "[Content_Types].xml",
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
+    );
+    source.add_part(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_vec(),
+    );
+    source.add_part("word/document.xml", document_xml.to_vec());
+    source
+}
+
+/// Create a Template around one `word/document.xml`.
+#[allow(dead_code)]
+pub fn template_from_document_xml(
+    document_xml: &[u8],
+) -> docx_templater::Result<docx_templater::Template<docx_templater::package::InMemoryPackageSource>>
+{
+    docx_templater::Template::from_source(source_from_document_xml(document_xml))
+}
+
 /// Extract document.xml content from a RenderedDocument.
 ///
 /// # Panics

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Document model pipeline
+
+- ✅ **One pipeline replaces the legacy renderer.** `Template::from_source` calls `parse_part` to build a lossless document tree, `bind` to attach the template syntax, `evaluate` to produce a resolved plan tree, `apply` to mutate a copy of the tree, and `serialize` to write the part. `src/xml/text_plane.rs`, `src/xml/paragraph_splitter.rs`, `src/xml/rewriter.rs`, `src/render/*` and the legacy `src/engine/*` are deleted.
+- ✅ **Untouched content round trips byte identically.** Table properties, the grid, cell widths, header rows, hyperlinks, content controls, drawings and entity spelling survive. A row loop keeps the layout Word wrote for every generated row.
+- ✅ **Each loop iteration carries its own local plan**, so nested loops and edits after a loop no longer shift coordinates. `@index`, `@first` and `@last` are available inside a loop, and `{{.}}` refers to the current item.
+- ✅ **Unsupported placements fail at load with a typed error.** An inline loop, a tag that shares its container, a loop that wraps a table and a template hidden in an opaque element all return `Error::Placement(BindingError)` with the part and the offending element.
+- ✅ **Evaluation and plan failures are typed.** Missing values, type mismatches and invalid plan targets surface as `Error::Render(RenderError)`; plan construction failures surface as `Error::Plan(PlanError)`.
+- ✅ **A line break in a value emits `<w:br w:type="textWrapping"/>`**, and split paragraphs clone their paragraph properties and the run properties of the run that contains the break.
+- ✅ **Bookmark ids are remapped when a range is cloned**, so generated rows do not share ids.
+- **Tests:** `tests/real_fixtures.rs` adds eight fixtures exported from Microsoft Word. `tests/architecture.rs` enforces the domain and adapter import rules and the module visibility rule.
+
+### Breaking — Module visibility
+
+- ✅ `docx_templater::engine`, `docx_templater::render`, `docx_templater::xml` and `docx_templater::syntax` are no longer public. `TextPlane`, `extract_text_plane`, `parse_template` and the legacy render plan types are gone.
+- ✅ `pub mod docx`, `pub mod error` and `pub mod package` remain public. `BindingError`, `PlanError`, `RenderError`, `XmlError` and `ContextError` are re-exported at the crate root, and `XmlError` now lives in `error`.
+- ✅ `Context::resolve` is crate visible only, because template paths are an internal representation. Callers outside the crate reach values by rendering a template.
+- **Tests:** 212 lib tests, 151 integration tests and 9 doc tests pass.
+
 ### Fixed — Table layout preservation and render-order bugs
 
 - ✅ **Empty table cells are repaired after rendering** — new `src/render/repair.rs` (`repair_document_structure`) runs at the end of `render_part` and inserts an empty `<w:p/>` into any `<w:tc>` left with no block-level child. A conditional that removes a cell's only paragraph used to emit `<w:tc></w:tc>`, which Word "repairs" on open by rewriting the table — the reported symptom was lost column widths and borders. Self-closing `<w:tc/>` is expanded the same way, and an empty `<w:body>` receives a paragraph. The pass returns the input bytes untouched when nothing needs repairing, so documents without template syntax are never re-serialized

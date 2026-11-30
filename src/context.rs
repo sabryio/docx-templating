@@ -2,6 +2,7 @@
 //!
 //! Provides the [`Context`] type for supplying data to templates.
 
+#[cfg(test)]
 use crate::syntax::ast::Path;
 use serde::Serialize;
 use serde_json::Value;
@@ -65,8 +66,12 @@ impl Context {
     /// Returns `Ok(Some(&value))` if path exists,
     /// `Ok(None)` if path is valid but doesn't exist,
     /// `Err(...)` if path traversal encounters type mismatches.
-    pub fn resolve(&self, path: &Path) -> crate::Result<Option<&Value>> {
-        crate::engine::path::resolve_path(&self.root, path)
+    ///
+    /// Paths are an internal representation, so this helper is crate visible
+    /// only. Callers outside the crate reach values by rendering a template.
+    #[cfg(test)]
+    pub(crate) fn resolve(&self, path: &Path) -> crate::Result<Option<&Value>> {
+        crate::domain::engine::resolve_path(&self.root, path).map_err(crate::Error::from)
     }
 
     /// Get the root value (internal use).

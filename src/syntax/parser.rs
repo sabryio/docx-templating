@@ -14,7 +14,7 @@ use winnow::{
 use super::{SyntaxError, ast::*, span::Span};
 
 /// Parse a complete template into a vector of nodes.
-pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
+pub(crate) fn parse(input: &str) -> Result<Vec<Node>, SyntaxError> {
     let original_len = input.len();
     let mut located_input = LocatingSlice::new(input);
 
@@ -25,8 +25,7 @@ pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
             Err(SyntaxError::ParseError {
                 span,
                 message: format!("{}", e),
-            }
-            .into())
+            })
         }
     }
 }
@@ -35,7 +34,7 @@ pub(crate) fn parse(input: &str) -> crate::Result<Vec<Node>> {
 ///
 /// Used by the binding layer to read the condition of an `if` tag and the
 /// iterable of a `for` tag without wrapping them in a variable placeholder.
-pub(crate) fn parse_expression(input: &str) -> crate::Result<Expression> {
+pub(crate) fn parse_expression(input: &str) -> Result<Expression, SyntaxError> {
     let mut located_input = LocatingSlice::new(input);
 
     let expression = expression_parser
@@ -52,8 +51,7 @@ pub(crate) fn parse_expression(input: &str) -> crate::Result<Expression> {
                 "unexpected trailing input in expression at byte {}",
                 located_input.current_token_start()
             ),
-        }
-        .into());
+        });
     }
 
     Ok(expression)

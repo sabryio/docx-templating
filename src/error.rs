@@ -24,11 +24,7 @@ pub enum Error {
 
     /// XML processing error.
     #[error("XML processing error: {0}")]
-    Xml(#[from] crate::xml::XmlError),
-
-    /// Template syntax error.
-    #[error("template syntax error: {0}")]
-    Syntax(#[from] crate::syntax::SyntaxError),
+    Xml(#[from] XmlError),
 
     /// Template placement or binding error.
     #[error("template placement error: {0}")]
@@ -40,11 +36,67 @@ pub enum Error {
 
     /// Template rendering error.
     #[error("template rendering error: {0}")]
-    Render(#[from] crate::engine::RenderError),
+    Render(#[from] crate::domain::engine::RenderError),
 
     /// Context data error.
     #[error("invalid template context: {0}")]
     Context(#[from] crate::context::ContextError),
+}
+
+/// XML error type.
+///
+/// Raised while a DOCX part is parsed into the document model.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum XmlError {
+    /// The part uses an encoding the pipeline does not support.
+    #[error("unsupported encoding in part {part}: {encoding}")]
+    UnsupportedEncoding {
+        /// Part name where error occurred.
+        part: String,
+        /// The detected encoding label.
+        encoding: String,
+    },
+
+    /// The part is not well formed.
+    #[error("malformed XML in part {part}: {message}")]
+    MalformedPart {
+        /// Part name where error occurred.
+        part: String,
+        /// A short description of the problem.
+        message: String,
+    },
+
+    /// The part has no root element.
+    #[error("no root element in part {part}")]
+    NoRoot {
+        /// Part name where error occurred.
+        part: String,
+    },
+
+    /// The part has more than one root element.
+    #[error("multiple root elements in part {part}")]
+    MultipleRoots {
+        /// Part name where error occurred.
+        part: String,
+    },
+}
+
+impl From<crate::adapters::docx::ParseError> for XmlError {
+    fn from(error: crate::adapters::docx::ParseError) -> Self {
+        match error {
+            crate::adapters::docx::ParseError::UnsupportedEncoding { part, encoding } => {
+                XmlError::UnsupportedEncoding { part, encoding }
+            }
+            crate::adapters::docx::ParseError::Malformed { part, message } => {
+                XmlError::MalformedPart { part, message }
+            }
+            crate::adapters::docx::ParseError::NoRoot { part } => XmlError::NoRoot { part },
+            crate::adapters::docx::ParseError::MultipleRoots { part } => {
+                XmlError::MultipleRoots { part }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

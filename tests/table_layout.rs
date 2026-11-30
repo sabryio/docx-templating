@@ -28,12 +28,12 @@ fn make_source(document_xml: &[u8]) -> InMemoryPackageSource {
 
 /// Render a document and return the resulting `word/document.xml`.
 fn render(document_xml: &[u8], context: serde_json::Value) -> String {
-    let template = common::template_from_source(make_source(document_xml));
+    let template = common::template_from_document_xml(document_xml).expect("template must load");
     let rendered = template.render(context).expect("render must succeed");
     let xml = common::extract_document_xml(&rendered);
-    // Parsing the output proves the rendered XML is well-formed.
-    docx_templater::xml::text_plane::extract_text_plane(xml.as_bytes())
-        .expect("rendered document XML must be well-formed");
+    // Reloading the output proves the rendered package and XML are well formed.
+    docx_templater::Template::from_bytes(rendered.as_bytes().to_vec())
+        .expect("rendered document must load");
     xml
 }
 

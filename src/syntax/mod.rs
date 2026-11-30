@@ -8,65 +8,24 @@
 //! - AST node types (Variable, If, For, etc.)
 //! - Span tracking for error reporting
 //!
-//! ## Example
-//!
-//! ```
-//! use docx_templater::syntax::parse_template;
-//!
-//! let ast = parse_template("Hello {{name}}!").unwrap();
-//! assert_eq!(ast.len(), 3); // Text, Variable, Text
-//! ```
+//! The parser is internal: it is reached through template binding, never
+//! through the public API.
 
 pub mod ast;
 pub mod parser;
 pub mod span;
 
-pub use ast::{
-    CommentNode, Expression, ForNode, IfNode, Node, Path, PathSegment, TextNode, VariableNode,
-};
-pub use span::Span;
-
-use crate::error::Result;
+use ast::{Expression, Node};
 
 /// Syntax error type.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SyntaxError {
-    /// Placeholder is not closed.
-    #[error("unclosed placeholder at {span}")]
-    UnclosedPlaceholder {
-        /// Location of the unclosed placeholder.
-        span: Span,
-    },
-
-    /// Block tag is not closed.
-    #[error("unclosed block at {span}")]
-    UnclosedBlock {
-        /// Location of the unclosed block.
-        span: Span,
-    },
-
-    /// Unexpected block terminator (e.g., endif without if).
-    #[error("unexpected block terminator at {span}")]
-    UnexpectedBlockTerminator {
-        /// Location of the unexpected terminator.
-        span: Span,
-    },
-
-    /// Expression syntax is invalid.
-    #[error("invalid expression at {span}: {message}")]
-    InvalidExpression {
-        /// Location of the invalid expression.
-        span: Span,
-        /// Description of what's invalid.
-        message: String,
-    },
-
     /// Parse error from winnow.
     #[error("parse error at {span}: {message}")]
     ParseError {
         /// Location of the parse error.
-        span: Span,
+        span: span::Span,
         /// Error message.
         message: String,
     },
@@ -84,16 +43,7 @@ pub enum SyntaxError {
 /// - Unclosed blocks (`{% if %}` without `{% endif %}`)
 /// - Mismatched block terminators
 /// - Invalid expressions
-///
-/// # Example
-///
-/// ```
-/// use docx_templater::syntax::parse_template;
-///
-/// let ast = parse_template("Hello {{user.name}}!").unwrap();
-/// # assert_eq!(ast.len(), 3);
-/// ```
-pub fn parse_template(input: &str) -> Result<Vec<Node>> {
+pub(crate) fn parse_template(input: &str) -> Result<Vec<Node>, SyntaxError> {
     parser::parse(input)
 }
 
@@ -101,6 +51,6 @@ pub fn parse_template(input: &str) -> Result<Vec<Node>> {
 ///
 /// Used by the binding layer for the condition of an `if` tag and the iterable
 /// of a `for` tag.
-pub(crate) fn parse_expression(input: &str) -> Result<Expression> {
+pub(crate) fn parse_expression(input: &str) -> Result<Expression, SyntaxError> {
     parser::parse_expression(input)
 }
