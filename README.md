@@ -1,12 +1,14 @@
 # docx-templater
 
+[![CI](https://github.com/sabryio/docx-templater/actions/workflows/ci.yml/badge.svg)](https://github.com/sabryio/docx-templater/actions/workflows/ci.yml)
+
 A Rust library for generating Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops.
 
-## Status: Under Active Development
+## Status: Release Candidate
 
-**Current Version:** 0.8.0 (all phases complete)
+**Current Version:** 1.0.0-rc.1 (all phases complete)
 
-This library is in early development. The API is not yet stable and features are being implemented according to the [specification](SPECIFICATION.md).
+The API is frozen for 1.0. No breaking changes are planned before `1.0.0`; the release candidate exists to collect feedback on the public surface and the documented behaviour. The minimum supported Rust version is 1.89.
 
 ### Implementation Progress
 

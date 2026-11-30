@@ -5,7 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-rc.1] - 2026-11-30
+
+### Release candidate
+
+- ✅ **License files added.** `LICENSE-MIT` and `LICENSE-APACHE` now ship with the crate, so the links in the README and the `license = "MIT OR Apache-2.0"` field both resolve.
+- ✅ **Minimum supported Rust version is 1.89**, declared as `rust-version` and checked in CI.
+- ✅ **Continuous integration added.** GitHub Actions runs format, Clippy with all features and with no default features, the full test suite on Linux and Windows, the documentation build with warnings denied, and the MSRV check.
+- ✅ **Docs.rs metadata added** so the published documentation builds with every feature enabled.
+- ✅ **The API is frozen for 1.0.** No breaking changes are planned between this release candidate and `1.0.0`.
 
 ### Changed: Panic free indexing
 

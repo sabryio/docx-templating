@@ -1,14 +1,19 @@
 [package]
 name = "docx-templater"
-version = "0.8.0"
+version = "1.0.0-rc.1"
 edition = "2024"
+rust-version = "1.89"
 authors = ["docx-templater contributors"]
 description = "Rust library for DOCX templating with variable replacement, conditionals, and loops"
+documentation = "https://docs.rs/docx-templater"
 readme = "README.md"
 repository = "https://github.com/sabryio/docx-templater"
 license = "MIT OR Apache-2.0"
 keywords = ["docx", "template", "document", "generation", "office"]
 categories = ["text-processing", "template-engine"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["dates"]
