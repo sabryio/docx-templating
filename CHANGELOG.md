@@ -16,14 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ **Evaluation and plan failures are typed.** Missing values, type mismatches and invalid plan targets surface as `Error::Render(RenderError)`; plan construction failures surface as `Error::Plan(PlanError)`.
 - ✅ **A line break in a value emits `<w:br w:type="textWrapping"/>`**, and split paragraphs clone their paragraph properties and the run properties of the run that contains the break.
 - ✅ **Bookmark ids are remapped when a range is cloned**, so generated rows do not share ids.
-- **Tests:** `tests/real_fixtures.rs` adds eight fixtures exported from Microsoft Word. `tests/architecture.rs` enforces the domain and adapter import rules and the module visibility rule.
+- ✅ **Rendering scales with the number of edits, not its square.** `Plan::new` used to compare every pair of edits to reject overlapping ones, rebuilding both extents for each comparison. A 5,000 placeholder document spent about 13 seconds there. Edits are now bucketed by the container or text node they touch, so the same document renders in about 0.2 seconds.
+- **Tests:** `tests/real_fixtures.rs` adds eight fixtures exported from Microsoft Word. `tests/stress.rs` renders 50 nested loops, renders 5,000 templated blocks and round trips 5,000 plain blocks. `tests/architecture.rs` enforces the domain and adapter import rules and the module visibility rule.
 
 ### Breaking — Module visibility
 
 - ✅ `docx_templater::engine`, `docx_templater::render`, `docx_templater::xml` and `docx_templater::syntax` are no longer public. `TextPlane`, `extract_text_plane`, `parse_template` and the legacy render plan types are gone.
 - ✅ `pub mod docx`, `pub mod error` and `pub mod package` remain public. `BindingError`, `PlanError`, `RenderError`, `XmlError` and `ContextError` are re-exported at the crate root, and `XmlError` now lives in `error`.
 - ✅ `Context::resolve` is crate visible only, because template paths are an internal representation. Callers outside the crate reach values by rendering a template.
-- **Tests:** 212 lib tests, 151 integration tests and 9 doc tests pass.
+- **Tests:** 214 lib tests, 154 integration tests and 9 doc tests pass.
 
 ### Fixed — Table layout preservation and render-order bugs
 

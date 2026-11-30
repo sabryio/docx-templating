@@ -11,6 +11,7 @@
 // The plan is built by the evaluator in a later ticket.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::domain::document::projection::{ResolvedSlice, project, text_node_mut};
@@ -171,16 +172,7 @@ pub(crate) enum ApplyError {
 impl Plan {
     /// Build a plan, rejecting edits that touch the same text or range.
     pub(crate) fn new(edits: Vec<Edit>) -> Result<Self, PlanError> {
-        for (index, edit) in edits.iter().enumerate() {
-            for other in &edits[index + 1..] {
-                if overlaps(edit, other) {
-                    return Err(PlanError::OverlappingEdits {
-                        first: describe(edit),
-                        second: describe(other),
-                    });
-                }
-            }
-        }
+        check_overlaps(&edits)?;
         Ok(Self { edits })
     }
 
@@ -303,77 +295,108 @@ fn describe(edit: &Edit) -> String {
     }
 }
 
-fn overlaps(left: &Edit, right: &Edit) -> bool {
-    match (extent(left), extent(right)) {
-        (
-            Extent::Blocks {
-                parent: left_parent,
-                range: left_range,
-            },
-            Extent::Blocks {
-                parent: right_parent,
-                range: right_range,
-            },
-        ) => {
-            left_parent == right_parent
-                && left_range.start < right_range.end
-                && right_range.start < left_range.end
-        }
-        (
-            Extent::Text {
-                paragraph: left_paragraph,
-                slices: left_slices,
-            },
-            Extent::Text {
-                paragraph: right_paragraph,
-                slices: right_slices,
-            },
-        ) => {
-            left_paragraph == right_paragraph
-                && left_slices.iter().any(|left| {
-                    right_slices.iter().any(|right| {
-                        left.element_path == right.element_path
-                            && left.node_index == right.node_index
-                            && left.start < right.end
-                            && right.start < left.end
-                    })
-                })
-        }
-        (Extent::Blocks { parent, range }, Extent::Text { paragraph, .. })
-        | (Extent::Text { paragraph, .. }, Extent::Blocks { parent, range }) => {
-            paragraph.as_slice().starts_with(&parent)
-                && paragraph
-                    .as_slice()
-                    .get(parent.len())
-                    .is_some_and(|index| range.contains(index))
+/// A half open range of sibling units or text bytes, with the edit that owns it.
+type RangeRecord = (usize, usize, usize);
+
+/// The text node a replacement covers: paragraph path, element path, node index.
+type TextKey = (Vec<usize>, Vec<usize>, usize);
+
+/// Reject edits that touch the same text or the same range.
+///
+/// Edits are bucketed by the container or the text node they touch and each
+/// bucket is scanned once, so the check grows with the number of edits instead
+/// of with their square. Comparing every pair made rendering a large document
+/// quadratic: 5,000 placeholders took over ten seconds.
+fn check_overlaps(edits: &[Edit]) -> Result<(), PlanError> {
+    let mut block_ranges: BTreeMap<Vec<usize>, Vec<RangeRecord>> = BTreeMap::new();
+    let mut text_ranges: BTreeMap<TextKey, Vec<RangeRecord>> = BTreeMap::new();
+
+    for (index, edit) in edits.iter().enumerate() {
+        match edit {
+            Edit::RemoveBlocks { parent, range }
+            | Edit::RemoveRows { parent, range }
+            | Edit::RepeatBlocks { parent, range, .. }
+            | Edit::RepeatRows { parent, range, .. } => {
+                block_ranges
+                    .entry(parent.as_slice().to_vec())
+                    .or_default()
+                    .push((range.start, range.end, index));
+            }
+            Edit::ReplaceText { target, .. } => {
+                for slice in &target.slices {
+                    text_ranges
+                        .entry((
+                            target.paragraph.as_slice().to_vec(),
+                            slice.element_path.clone(),
+                            slice.node_index,
+                        ))
+                        .or_default()
+                        .push((slice.start, slice.end, index));
+                }
+            }
         }
     }
+
+    for ranges in block_ranges.values_mut() {
+        ranges.sort_unstable();
+        reject_first_overlap(ranges, edits)?;
+    }
+
+    for ranges in text_ranges.values_mut() {
+        ranges.sort_unstable();
+        reject_first_overlap(ranges, edits)?;
+    }
+
+    // A text edit also collides with a block range that covers the ancestor
+    // holding the paragraph. Buckets are disjoint once the checks above pass,
+    // so only the range starting last before the index can contain it.
+    for (index, edit) in edits.iter().enumerate() {
+        let Edit::ReplaceText { target, .. } = edit else {
+            continue;
+        };
+        let paragraph = target.paragraph.as_slice();
+        for level in 0..paragraph.len() {
+            let Some(ranges) = block_ranges.get(&paragraph[..level]) else {
+                continue;
+            };
+            let position = paragraph[level];
+            let after = ranges.partition_point(|(start, _, _)| *start <= position);
+            if after == 0 {
+                continue;
+            }
+            let (_, end, other) = ranges[after - 1];
+            if position < end && other != index {
+                return Err(overlapping(edits, other, index));
+            }
+        }
+    }
+
+    Ok(())
 }
 
-enum Extent {
-    Blocks {
-        parent: Vec<usize>,
-        range: Range<usize>,
-    },
-    Text {
-        paragraph: NodePath,
-        slices: Vec<ResolvedSlice>,
-    },
+/// Reject the first pair of ranges in one bucket that overlap.
+///
+/// `ranges` must be sorted by start. Ranges from the same edit are not a
+/// conflict, so a bucket remembers which edit owns the furthest end.
+fn reject_first_overlap(ranges: &[(usize, usize, usize)], edits: &[Edit]) -> Result<(), PlanError> {
+    let mut furthest = 0;
+    let mut owner = usize::MAX;
+    for &(start, end, index) in ranges {
+        if start < furthest && owner != index {
+            return Err(overlapping(edits, owner, index));
+        }
+        if end > furthest {
+            furthest = end;
+            owner = index;
+        }
+    }
+    Ok(())
 }
 
-fn extent(edit: &Edit) -> Extent {
-    match edit {
-        Edit::ReplaceText { target, .. } => Extent::Text {
-            paragraph: target.paragraph.clone(),
-            slices: target.slices.clone(),
-        },
-        Edit::RemoveBlocks { parent, range }
-        | Edit::RemoveRows { parent, range }
-        | Edit::RepeatBlocks { parent, range, .. }
-        | Edit::RepeatRows { parent, range, .. } => Extent::Blocks {
-            parent: parent.as_slice().to_vec(),
-            range: range.clone(),
-        },
+fn overlapping(edits: &[Edit], first: usize, second: usize) -> PlanError {
+    PlanError::OverlappingEdits {
+        first: describe(&edits[first]),
+        second: describe(&edits[second]),
     }
 }
 
@@ -1207,6 +1230,24 @@ mod tests {
         ])
         .unwrap_err();
         assert!(matches!(error, PlanError::OverlappingEdits { .. }));
+    }
+
+    #[test]
+    fn rejects_overlapping_text_in_one_node() {
+        let error = Plan::new(vec![
+            text_edit(vec![0], vec![slice(vec![0, 0], 0, 5)], vec![]),
+            text_edit(vec![0], vec![slice(vec![0, 0], 3, 8)], vec![]),
+        ])
+        .unwrap_err();
+        assert!(matches!(error, PlanError::OverlappingEdits { .. }));
+    }
+
+    #[test]
+    fn accepts_thousands_of_disjoint_text_edits() {
+        let edits = (0..5_000)
+            .map(|index| text_edit(vec![index], vec![slice(vec![0, 0], 0, 8)], vec![]))
+            .collect();
+        assert!(Plan::new(edits).is_ok());
     }
 
     #[test]
