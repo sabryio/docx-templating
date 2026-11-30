@@ -1,5 +1,6 @@
 ---
 source: src/syntax/parser.rs
+assertion_line: 1077
 expression: nodes
 ---
 [
@@ -21,16 +22,14 @@ expression: nodes
                         expression: Path(
                             Path {
                                 segments: [
-                                    Field(
-                                        "item",
-                                    ),
+                                    Current,
                                 ],
                             },
                         ),
                         span: Span {
                             part: "<input>",
                             start: 23,
-                            end: 31,
+                            end: 28,
                         },
                     },
                 ),
@@ -38,7 +37,7 @@ expression: nodes
             span: Span {
                 part: "<input>",
                 start: 0,
-                end: 43,
+                end: 40,
             },
         },
     ),

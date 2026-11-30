@@ -7,7 +7,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 09_table_data_export`
 
-use docx_templater::Template;
+use docx_templating::Template;
 use serde_json::json;
 use std::path::Path;
 

@@ -1,5 +1,6 @@
 ---
 source: src/syntax/parser.rs
+assertion_line: 1026
 expression: nodes
 ---
 [
@@ -17,21 +18,34 @@ expression: nodes
             then_branch: [
                 Text(
                     TextNode {
-                        text: "Content",
+                        text: "Yes",
                         span: Span {
                             part: "<input>",
                             start: 15,
-                            end: 22,
+                            end: 18,
                         },
                     },
                 ),
             ],
             elif_branches: [],
-            else_branch: None,
+            else_branch: Some(
+                [
+                    Text(
+                        TextNode {
+                            text: "No",
+                            span: Span {
+                                part: "<input>",
+                                start: 28,
+                                end: 30,
+                            },
+                        },
+                    ),
+                ],
+            ),
             span: Span {
                 part: "<input>",
                 start: 0,
-                end: 33,
+                end: 41,
             },
         },
     ),

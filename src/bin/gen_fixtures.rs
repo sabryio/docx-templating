@@ -10,7 +10,7 @@
 //! Generated files are committed to the repository so tests can load them from
 //! disk without re-running the generator in CI.
 
-use docx_templater::package::{InMemoryPackageSource, PackageWriter, ZipPackageWriter};
+use docx_templating::package::{InMemoryPackageSource, PackageWriter, ZipPackageWriter};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -18,7 +18,7 @@ use std::path::Path;
 
 /// Write an in-memory DOCX package to `tests/fixtures/<rel_path>`.
 fn write_fixture_docx(rel_path: &str, source: InMemoryPackageSource) {
-    use docx_templater::package::PackageSource;
+    use docx_templating::package::PackageSource;
 
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipPackageWriter::new(cursor);

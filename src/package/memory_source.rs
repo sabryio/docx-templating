@@ -15,7 +15,7 @@ use crate::package::PackageSource;
 /// # Example
 ///
 /// ```rust
-/// use docx_templater::package::{InMemoryPackageSource, PackageSource};
+/// use docx_templating::package::{InMemoryPackageSource, PackageSource};
 ///
 /// let mut source = InMemoryPackageSource::new();
 /// source.add_part("word/document.xml", b"<root/>".to_vec());

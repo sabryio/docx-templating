@@ -1,6 +1,6 @@
-# docx-templater
+# docx-templating
 
-[![CI](https://github.com/sabryio/docx-templater/actions/workflows/ci.yml/badge.svg)](https://github.com/sabryio/docx-templater/actions/workflows/ci.yml)
+[![CI](https://github.com/sabryio/docx-templating/actions/workflows/ci.yml/badge.svg)](https://github.com/sabryio/docx-templating/actions/workflows/ci.yml)
 
 A Rust library for generating Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops.
 
@@ -46,17 +46,23 @@ Every phase of the roadmap is now implemented. The main document is always rende
 - **Raw-copy passthrough:** unchanged ZIP parts are copied verbatim without decompress/recompress when the source exposes its raw archive bytes — transparent to all callers
 - **Split placeholder handling:** Works even when a placeholder spans multiple XML runs
 - **Flexible context:** `render` accepts a `Context`, a `serde_json::Value`, or a borrowed `serde::Serialize` value, so a caller can pass their own struct
-- **One shot rendering:** `docx_templater::render("template.docx", &data)` loads and renders in a single call
+- **One shot rendering:** `docx_templating::render("template.docx", &data)` loads and renders in a single call
 - **Byte in, byte out:** `Template::from_bytes` accepts a slice or a `Vec`, and `RenderedDocument` implements `AsRef<[u8]>` and `Into<Vec<u8>>`
 - **Thread safe:** a loaded `Template` is `Send` and `Sync`, so one `Arc<Template>` can render on several threads
 - **Streaming output:** `Template::render_to_writer` writes the package to any `Write + Seek` sink, and `render` returns the bytes
 - **Compiler style errors:** `diagnose` and `Template::diagnostic` point a caret at the paragraph that failed, with a help line
 - **Multi-part templates:** placeholders, conditionals and loops work in headers, footers, footnotes and endnotes when the matching option is on
 
+## Installation
+
+```bash
+cargo add docx-templating
+```
+
 ## Usage
 
 ```rust
-use docx_templater::Template;
+use docx_templating::Template;
 use serde_json::json;
 
 let output = Template::from_path("template.docx")?
@@ -152,7 +158,7 @@ after.
 Turn the date filters off to drop the dependency:
 
 ```toml
-docx-templater = { version = "0.8", default-features = false }
+docx-templating = { version = "1.0.0-rc.1", default-features = false }
 ```
 
 Filters also work in conditions and loop iterables:
@@ -169,7 +175,7 @@ Register or replace a filter on the options. The closure receives the current
 value and the optional argument:
 
 ```rust
-use docx_templater::{FilterError, Template, TemplateOptions};
+use docx_templating::{FilterError, Template, TemplateOptions};
 use serde_json::Value;
 
 let options = TemplateOptions::default().filter("shout", |value, _| {
@@ -354,7 +360,7 @@ The whole row is cloned once per element; tag text is stripped from each copy.
 Control what happens when a variable path is not found in the context:
 
 ```rust
-use docx_templater::{Template, TemplateOptions, MissingValuePolicy};
+use docx_templating::{Template, TemplateOptions, MissingValuePolicy};
 
 let template = Template::from_path("template.docx")?
     .with_options(
@@ -369,7 +375,7 @@ let template = Template::from_path("template.docx")?
 Control how `\n` (or `\r\n`) characters in a resolved variable value are rendered. DOCX ignores literal newlines inside `<w:t>` elements, so the library converts them:
 
 ```rust
-use docx_templater::{Template, TemplateOptions, LineBreakPolicy};
+use docx_templating::{Template, TemplateOptions, LineBreakPolicy};
 
 // InsertWordBreak (default): emits <w:br w:type="textWrapping"/> between segments,
 // keeping everything in the same paragraph.
@@ -391,7 +397,7 @@ let template = Template::from_path("template.docx")?
 Both policies can be combined with `MissingValuePolicy`:
 
 ```rust
-use docx_templater::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
+use docx_templating::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
 
 let options = TemplateOptions::default()
     .missing_value_policy(MissingValuePolicy::Empty)
@@ -403,7 +409,7 @@ let options = TemplateOptions::default()
 By default the library emits `xml:space="preserve"` on any `<w:t>` element whose replacement value has leading or trailing spaces, preventing Word from silently stripping them. Set `preserve_whitespace(false)` to suppress this attribute and let Word apply its own normalisation:
 
 ```rust
-use docx_templater::{Template, TemplateOptions};
+use docx_templating::{Template, TemplateOptions};
 
 // Default: preserve edge whitespace in replacement values
 let template = Template::from_path("template.docx")?
@@ -422,7 +428,7 @@ let template = Template::from_path("template.docx")?
 The main document is always templated. Headers, footers, footnotes and endnotes are copied through unchanged until an option turns them on:
 
 ```rust
-use docx_templater::{Template, TemplateOptions};
+use docx_templating::{Template, TemplateOptions};
 
 // Template headers and footers as well as the body
 let template = Template::from_path("template.docx")?
@@ -451,7 +457,7 @@ A part that stays disabled is never parsed, so a placeholder looking sequence in
 An error can be printed as a compiler style message with a caret under the template text that caused it:
 
 ```rust
-use docx_templater::{Template, diagnose};
+use docx_templating::{Template, diagnose};
 
 let bytes = std::fs::read("broken.docx")?;
 
@@ -541,7 +547,7 @@ src/
 
 ### Prerequisites
 
-Rust 2024 edition or later (rustc 1.85+).
+Rust 1.89 or later. The crate uses the 2024 edition.
 
 ### Building
 

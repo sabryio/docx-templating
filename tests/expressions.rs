@@ -2,8 +2,8 @@
 
 mod common;
 
-use docx_templater::package::InMemoryPackageSource;
-use docx_templater::{BindingError, Error, RenderError, Template};
+use docx_templating::package::InMemoryPackageSource;
+use docx_templating::{BindingError, Error, RenderError, Template};
 use serde_json::{Value, json};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -36,7 +36,7 @@ fn source(document_xml: &str) -> InMemoryPackageSource {
     source
 }
 
-fn render(body: &str, context: Value) -> docx_templater::RenderedDocument {
+fn render(body: &str, context: Value) -> docx_templating::RenderedDocument {
     Template::from_source(source(&document(body)))
         .expect("template must load")
         .render(context)

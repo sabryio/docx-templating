@@ -1,5 +1,6 @@
 ---
 source: src/syntax/parser.rs
+assertion_line: 1050
 expression: nodes
 ---
 [

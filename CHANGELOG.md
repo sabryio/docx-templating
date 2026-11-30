@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ **Docs.rs metadata added** so the published documentation builds with every feature enabled.
 - ✅ **Fuzz targets added.** `fuzz_document_xml` reads the input as `word/document.xml`, and `fuzz_package_bytes` reads it as a complete package and checks that rendered output stays loadable. A scheduled `Fuzz` workflow runs both, and CI builds them on every change.
 - ✅ **The API is frozen for 1.0.** No breaking changes are planned between this release candidate and `1.0.0`.
+- ✅ **The crate is now `docx-templating`.** The old name `docx-templater` is already taken on crates.io by an unrelated project, so nothing could be published under it. Imports become `docx_templating`, and the documentation URL becomes `docs.rs/docx-templating`. The GitHub repository is renamed to `sabryio/docx-templating` to match.
 
 ### Changed: Panic free indexing
 
@@ -75,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added: Ergonomic public API
 
-- ✅ **`docx_templater::render` loads a template and renders it in one call.** `render("template.docx", &invoice)?` wraps `Template::from_path` and `Template::render` for a template rendered once. Load with `Template::from_path` when the same template is rendered several times, because loading is the expensive step.
+- ✅ **`docx_templating::render` loads a template and renders it in one call.** `render("template.docx", &invoice)?` wraps `Template::from_path` and `Template::render` for a template rendered once. Load with `Template::from_path` when the same template is rendered several times, because loading is the expensive step.
 - ✅ **`Template::render` accepts more than a JSON value.** It takes `impl IntoContext`, implemented for `Context`, `serde_json::Value` and `&T where T: Serialize`, so `template.render(&invoice)` works without building a `Value` first. `Context` also implements `IntoContext`, `Serialize` and `Default`, which gives an empty object.
 - ✅ **`Template` has a default type parameter.** `Template` on its own names the file backed template, and `Template<InMemoryPackageSource>` still names the in memory one.
 - ✅ **`Template::from_bytes` accepts `impl Into<Vec<u8>>`**, so a byte slice or a byte array loads without the caller building a `Vec`.
@@ -107,7 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking — Module visibility
 
-- ✅ `docx_templater::engine`, `docx_templater::render`, `docx_templater::xml` and `docx_templater::syntax` are no longer public. `TextPlane`, `extract_text_plane`, `parse_template` and the legacy render plan types are gone.
+- ✅ `docx_templating::engine`, `docx_templating::render`, `docx_templating::xml` and `docx_templating::syntax` are no longer public. `TextPlane`, `extract_text_plane`, `parse_template` and the legacy render plan types are gone.
 - ✅ `pub mod docx`, `pub mod error` and `pub mod package` remain public. `BindingError`, `PlanError`, `RenderError`, `XmlError` and `ContextError` are re-exported at the crate root, and `XmlError` now lives in `error`.
 - ✅ `Context::resolve` is crate visible only, because template paths are an internal representation. Callers outside the crate reach values by rendering a template.
 - **Tests:** 223 lib tests, 160 integration tests and 15 doc tests pass.

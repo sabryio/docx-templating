@@ -7,7 +7,7 @@
 
 mod common;
 
-use docx_templater::package::{PackageSource, ZipPackageSource};
+use docx_templating::package::{PackageSource, ZipPackageSource};
 
 /// Read one part from a fixture exactly as it is stored.
 fn original_part(path: &str, part: &str) -> String {
@@ -26,10 +26,10 @@ fn original_document_xml(path: &str) -> String {
 }
 
 /// Render a fixture with the context stored next to it.
-fn render(docx: &str, json: &str) -> docx_templater::RenderedDocument {
+fn render(docx: &str, json: &str) -> docx_templating::RenderedDocument {
     let bytes = common::load_fixture(docx);
     let context = common::load_fixture_json(json);
-    let template = docx_templater::Template::from_bytes(bytes).expect("load template");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load template");
     template.render(context).expect("render template")
 }
 

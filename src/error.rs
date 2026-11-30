@@ -1,14 +1,14 @@
-//! Error types for the docx-templater library.
+//! Error types for the docx-templating library.
 //!
 //! This module defines the top-level [`enum@Error`] enum and domain-specific error types.
 
 use crate::domain::engine::RenderError;
 use thiserror::Error;
 
-/// Result type alias for docx-templater operations.
+/// Result type alias for docx-templating operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Top-level error type for docx-templater.
+/// Top-level error type for docx-templating.
 ///
 /// This enum wraps domain-specific errors and provides automatic conversions
 /// via `From` implementations powered by `thiserror`.
@@ -54,7 +54,7 @@ impl Error {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::{Error, RenderError};
+    /// use docx_templating::{Error, RenderError};
     ///
     /// let error = Error::Render(RenderError::MissingValue {
     ///     path: "user.name".to_owned(),

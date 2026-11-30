@@ -174,7 +174,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "docx-templater"
+name = "docx-templating"
 version = "1.0.0-rc.1"
 dependencies = [
  "jiff",
@@ -187,10 +187,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "docx-templater-fuzz"
+name = "docx-templating-fuzz"
 version = "0.0.0"
 dependencies = [
- "docx-templater",
+ "docx-templating",
  "libfuzzer-sys",
  "serde_json",
 ]

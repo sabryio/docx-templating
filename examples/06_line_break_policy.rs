@@ -9,7 +9,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 06_line_break_policy`
 
-use docx_templater::{LineBreakPolicy, Template, TemplateOptions};
+use docx_templating::{LineBreakPolicy, Template, TemplateOptions};
 use serde_json::json;
 use std::path::Path;
 

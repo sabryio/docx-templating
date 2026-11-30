@@ -53,7 +53,7 @@ impl FilterError {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::FilterError;
+    /// use docx_templating::FilterError;
     ///
     /// let error = FilterError::new("value is not a string");
     /// assert_eq!(error.to_string(), "value is not a string");
@@ -75,7 +75,7 @@ impl FilterError {
 /// # Examples
 ///
 /// ```
-/// use docx_templater::{FilterError, FilterRegistry};
+/// use docx_templating::{FilterError, FilterRegistry};
 /// use serde_json::Value;
 ///
 /// let mut registry = FilterRegistry::default();
@@ -111,7 +111,7 @@ impl FilterRegistry {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::FilterRegistry;
+    /// use docx_templating::FilterRegistry;
     /// use serde_json::Value;
     ///
     /// let mut registry = FilterRegistry::default();

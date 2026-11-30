@@ -9,7 +9,7 @@
 
 ## Document Scope
 
-This specification describes the complete functional and technical requirements for `docx-templater`, a Rust library providing template-based document generation for `.docx` (Microsoft Word) files.
+This specification describes the complete functional and technical requirements for `docx-templating`, a Rust library providing template-based document generation for `.docx` (Microsoft Word) files.
 
 **What This Document Covers:**
 
@@ -45,7 +45,7 @@ This specification describes the complete functional and technical requirements 
 
 ### 1.1 Purpose
 
-`docx-templater` is a Rust library that enables developers to generate Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops. It provides a Rust-native alternative to the Node.js `docxtemplater` library, with a focus on type safety, performance, and correctness.
+`docx-templating` is a Rust library that enables developers to generate Microsoft Word documents (`.docx`) from templates with variable placeholders, conditional sections, and loops. It provides a Rust-native alternative to the Node.js `docxtemplater` library, with a focus on type safety, performance, and correctness.
 
 ### 1.2 Target Users
 

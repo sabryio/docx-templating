@@ -6,11 +6,11 @@
 //! instead of at a byte offset.
 //!
 //! ```no_run
-//! # fn example() -> docx_templater::Result<()> {
+//! # fn example() -> docx_templating::Result<()> {
 //! let bytes = std::fs::read("broken.docx")?;
 //!
-//! if let Err(error) = docx_templater::Template::from_bytes(bytes.clone()) {
-//!     eprintln!("{}", docx_templater::diagnose(&bytes, &error));
+//! if let Err(error) = docx_templating::Template::from_bytes(bytes.clone()) {
+//!     eprintln!("{}", docx_templating::diagnose(&bytes, &error));
 //! }
 //! # Ok(())
 //! # }
@@ -189,11 +189,11 @@ fn message_of(error: &Error) -> String {
 /// # Examples
 ///
 /// ```no_run
-/// # fn example() -> docx_templater::Result<()> {
+/// # fn example() -> docx_templating::Result<()> {
 /// let bytes = std::fs::read("broken.docx")?;
 ///
-/// if let Err(error) = docx_templater::Template::from_bytes(bytes.clone()) {
-///     eprintln!("{}", docx_templater::diagnose(&bytes, &error));
+/// if let Err(error) = docx_templating::Template::from_bytes(bytes.clone()) {
+///     eprintln!("{}", docx_templating::diagnose(&bytes, &error));
 /// }
 /// # Ok(())
 /// # }

@@ -11,7 +11,7 @@
 //! The generated files are committed to the repository so examples work from a
 //! fresh clone without re-running the generator.
 
-use docx_templater::package::{
+use docx_templating::package::{
     InMemoryPackageSource, PackageSource, PackageWriter, ZipPackageWriter,
 };
 use std::io::Cursor;
@@ -65,7 +65,7 @@ fn gen_hello_world() {
             br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
-    <w:p><w:r><w:t>Hello, {{name}}! Welcome to docx-templater.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Hello, {{name}}! Welcome to docx-templating.</w:t></w:r></w:p>
   </w:body>
 </w:document>"#,
         ),
@@ -282,7 +282,7 @@ fn gen_renewal_letter() {
     <w:p><w:r><w:t>Please contact us to confirm your renewal or discuss upgrade options.</w:t></w:r></w:p>
     <w:p><w:r><w:t> </w:t></w:r></w:p>
     <w:p><w:r><w:t>Kind regards,</w:t></w:r></w:p>
-    <w:p><w:r><w:t>The docx-templater Team</w:t></w:r></w:p>
+    <w:p><w:r><w:t>The docx-templating Team</w:t></w:r></w:p>
   </w:body>
 </w:document>"#),
     );

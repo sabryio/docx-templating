@@ -16,7 +16,7 @@ use serde_json::Value;
 /// # Examples
 ///
 /// ```
-/// use docx_templater::Context;
+/// use docx_templating::Context;
 /// use serde_json::json;
 ///
 /// // From JSON
@@ -46,7 +46,7 @@ impl Context {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::Context;
+    /// use docx_templating::Context;
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -119,7 +119,7 @@ impl Serialize for Context {
 /// # Examples
 ///
 /// ```
-/// use docx_templater::{Context, IntoContext};
+/// use docx_templating::{Context, IntoContext};
 /// use serde::Serialize;
 ///
 /// #[derive(Serialize)]

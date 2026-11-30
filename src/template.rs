@@ -30,10 +30,10 @@ use std::path::Path;
 /// # Examples
 ///
 /// ```no_run
-/// use docx_templater::Template;
+/// use docx_templating::Template;
 /// use serde_json::json;
 ///
-/// # fn example() -> docx_templater::Result<()> {
+/// # fn example() -> docx_templating::Result<()> {
 /// let template = Template::from_path("template.docx")?;
 /// let rendered = template.render(json!({"name": "Ada"}))?;
 /// rendered.write_to_file("output.docx")?;
@@ -47,10 +47,10 @@ use std::path::Path;
 /// be shared across threads:
 ///
 /// ```no_run
-/// use docx_templater::Template;
+/// use docx_templating::Template;
 /// use std::sync::Arc;
 ///
-/// # fn example() -> docx_templater::Result<()> {
+/// # fn example() -> docx_templating::Result<()> {
 /// let template = Arc::new(Template::from_path("template.docx")?);
 ///
 /// let handles: Vec<_> = (0..4)
@@ -205,8 +205,8 @@ impl<S: PackageSource> Template<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use docx_templater::{Template, TemplateOptions, MissingValuePolicy};
-    /// # fn example() -> docx_templater::Result<()> {
+    /// # use docx_templating::{Template, TemplateOptions, MissingValuePolicy};
+    /// # fn example() -> docx_templating::Result<()> {
     /// let template = Template::from_path("template.docx")?
     ///     .with_options(TemplateOptions::default()
     ///         .missing_value_policy(MissingValuePolicy::Empty));
@@ -231,8 +231,8 @@ impl<S: PackageSource> Template<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use docx_templater::Template;
-    /// # fn example() -> docx_templater::Result<()> {
+    /// # use docx_templating::Template;
+    /// # fn example() -> docx_templating::Result<()> {
     /// let template = Template::from_path("template.docx")?;
     ///
     /// if let Err(error) = template.render(serde_json::json!({})) {
@@ -291,9 +291,9 @@ impl<S: PackageSource> Template<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use docx_templater::Template;
+    /// # use docx_templating::Template;
     /// # use serde::Serialize;
-    /// # fn example() -> docx_templater::Result<()> {
+    /// # fn example() -> docx_templating::Result<()> {
     /// #[derive(Serialize)]
     /// struct Invoice {
     ///     total: u32,
@@ -329,8 +329,8 @@ impl<S: PackageSource> Template<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use docx_templater::Template;
-    /// # fn example() -> docx_templater::Result<()> {
+    /// # use docx_templating::Template;
+    /// # fn example() -> docx_templating::Result<()> {
     /// let template = Template::from_path("template.docx")?;
     /// let file = std::fs::File::create("output.docx")?;
     /// template.render_to_writer(serde_json::json!({ "name": "Ada" }), file)?;
@@ -432,8 +432,8 @@ fn is_secondary_part(name: &str) -> bool {
 /// # Examples
 ///
 /// ```no_run
-/// # fn example() -> docx_templater::Result<()> {
-/// let rendered = docx_templater::render(
+/// # fn example() -> docx_templating::Result<()> {
+/// let rendered = docx_templating::render(
 ///     "template.docx",
 ///     serde_json::json!({ "name": "Ada" }),
 /// )?;

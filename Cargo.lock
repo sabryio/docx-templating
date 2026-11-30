@@ -257,7 +257,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "docx-templater"
+name = "docx-templating"
 version = "1.0.0-rc.1"
 dependencies = [
  "insta",

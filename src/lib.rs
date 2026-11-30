@@ -1,4 +1,4 @@
-//! # docx-templater
+//! # docx-templating
 //!
 //! A Rust library for generating Microsoft Word documents (`.docx`) from templates
 //! with variable placeholders, conditional sections, and loops.
@@ -36,7 +36,7 @@
 //! ## Example
 //!
 //! ```rust,no_run
-//! use docx_templater::Template;
+//! use docx_templating::Template;
 //! use serde_json::json;
 //!
 //! let data = json!({
@@ -49,14 +49,14 @@
 //!     .render(data)?;
 //!
 //! output.write_to_file("output.docx")?;
-//! # Ok::<(), docx_templater::Error>(())
+//! # Ok::<(), docx_templating::Error>(())
 //! ```
 //!
 //! Any borrowed [`serde::Serialize`] value works as the context, so a caller can
 //! pass their own struct instead of building JSON:
 //!
 //! ```rust,no_run
-//! use docx_templater::Template;
+//! use docx_templating::Template;
 //! use serde::Serialize;
 //!
 //! #[derive(Serialize)]
@@ -64,7 +64,7 @@
 //!     total: u32,
 //! }
 //!
-//! # fn example() -> docx_templater::Result<()> {
+//! # fn example() -> docx_templating::Result<()> {
 //! let template = Template::from_path("template.docx")?;
 //! let rendered = template.render(&Invoice { total: 42 })?;
 //! rendered.write_to_file("output.docx")?;
@@ -76,8 +76,8 @@
 //! single call:
 //!
 //! ```rust,no_run
-//! # fn example() -> docx_templater::Result<()> {
-//! let rendered = docx_templater::render(
+//! # fn example() -> docx_templating::Result<()> {
+//! let rendered = docx_templating::render(
 //!     "template.docx",
 //!     serde_json::json!({ "name": "Ada" }),
 //! )?;

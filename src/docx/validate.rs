@@ -16,7 +16,7 @@ use crate::package::PackageError;
 /// # Examples
 ///
 /// ```rust
-/// use docx_templater::docx::validate_package;
+/// use docx_templating::docx::validate_package;
 ///
 /// let parts = vec![
 ///     "[Content_Types].xml".to_owned(),

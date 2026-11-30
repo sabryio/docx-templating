@@ -11,9 +11,9 @@ use std::path::Path;
 /// # Examples
 ///
 /// ```no_run
-/// # use docx_templater::{Template, Context};
+/// # use docx_templating::{Template, Context};
 /// # use serde_json::json;
-/// # fn example() -> docx_templater::Result<()> {
+/// # fn example() -> docx_templating::Result<()> {
 /// let template = Template::from_path("template.docx")?;
 /// let rendered = template.render(json!({"name": "Ada"}))?;
 ///
@@ -23,7 +23,7 @@ use std::path::Path;
 /// # }
 ///
 /// // Or get raw bytes
-/// # fn example2() -> docx_templater::Result<()> {
+/// # fn example2() -> docx_templating::Result<()> {
 /// # let template = Template::from_path("template.docx")?;
 /// # let rendered = template.render(json!({"name": "Ada"}))?;
 /// let bytes = rendered.as_bytes();

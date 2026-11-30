@@ -7,14 +7,14 @@
 
 mod common;
 
-use docx_templater::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
+use docx_templating::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 use serde_json::json;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Build a minimal InMemoryPackageSource containing `doc_xml` as the document.
-fn make_source(doc_xml: &[u8]) -> docx_templater::package::InMemoryPackageSource {
-    let mut source = docx_templater::package::InMemoryPackageSource::new();
+fn make_source(doc_xml: &[u8]) -> docx_templating::package::InMemoryPackageSource {
+    let mut source = docx_templating::package::InMemoryPackageSource::new();
     source.add_part(
         "[Content_Types].xml",
         br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
@@ -31,8 +31,8 @@ fn make_source(doc_xml: &[u8]) -> docx_templater::package::InMemoryPackageSource
 fn template_with_opts(
     doc_xml: &[u8],
     opts: TemplateOptions,
-) -> docx_templater::Template<docx_templater::package::InMemoryPackageSource> {
-    docx_templater::Template::from_source(make_source(doc_xml))
+) -> docx_templating::Template<docx_templating::package::InMemoryPackageSource> {
+    docx_templating::Template::from_source(make_source(doc_xml))
         .expect("template parse failed")
         .with_options(opts)
 }
@@ -40,7 +40,7 @@ fn template_with_opts(
 /// Convenience: template with InsertWordBreak policy (the default).
 fn template_word_break(
     doc_xml: &[u8],
-) -> docx_templater::Template<docx_templater::package::InMemoryPackageSource> {
+) -> docx_templating::Template<docx_templating::package::InMemoryPackageSource> {
     template_with_opts(
         doc_xml,
         TemplateOptions::default().line_break_policy(LineBreakPolicy::InsertWordBreak),
@@ -50,7 +50,7 @@ fn template_word_break(
 /// Convenience: template with SplitParagraph policy.
 fn template_split(
     doc_xml: &[u8],
-) -> docx_templater::Template<docx_templater::package::InMemoryPackageSource> {
+) -> docx_templating::Template<docx_templating::package::InMemoryPackageSource> {
     template_with_opts(
         doc_xml,
         TemplateOptions::default().line_break_policy(LineBreakPolicy::SplitParagraph),
@@ -64,7 +64,7 @@ fn default_policy_is_insert_word_break() {
     // Verify TemplateOptions::default() uses InsertWordBreak without
     // explicitly setting it.
     let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{value}}</w:t></w:r></w:p></w:body></w:document>"#;
-    let template = docx_templater::Template::from_source(make_source(doc_xml)).unwrap();
+    let template = docx_templating::Template::from_source(make_source(doc_xml)).unwrap();
     let rendered = template.render(json!({"value": "line1\nline2"})).unwrap();
     let xml = common::extract_document_xml(&rendered);
 
@@ -532,7 +532,7 @@ fn both_policies_identical_for_single_line_values() {
 fn insert_word_break_with_missing_value_empty_policy() {
     // MissingValuePolicy::Empty returns ""; no newline → no break.
     let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{missing}}</w:t></w:r></w:p></w:body></w:document>"#;
-    let rendered = docx_templater::Template::from_source(make_source(doc_xml))
+    let rendered = docx_templating::Template::from_source(make_source(doc_xml))
         .unwrap()
         .with_options(
             TemplateOptions::default()
@@ -552,7 +552,7 @@ fn insert_word_break_with_missing_value_empty_policy() {
 #[test]
 fn split_paragraph_with_missing_value_empty_policy() {
     let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{missing}}</w:t></w:r></w:p></w:body></w:document>"#;
-    let rendered = docx_templater::Template::from_source(make_source(doc_xml))
+    let rendered = docx_templating::Template::from_source(make_source(doc_xml))
         .unwrap()
         .with_options(
             TemplateOptions::default()
@@ -656,7 +656,7 @@ fn boolean_value_with_word_break_policy() {
 fn variable_replacement_unaffected_by_insert_word_break_default() {
     // Ensure the default (InsertWordBreak) doesn't change single-line rendering.
     let doc_xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello {{name}}!</w:t></w:r></w:p></w:body></w:document>"#;
-    let template = docx_templater::Template::from_source(make_source(doc_xml)).unwrap();
+    let template = docx_templating::Template::from_source(make_source(doc_xml)).unwrap();
     let rendered = template.render(json!({"name": "Ada"})).unwrap();
     let xml = common::extract_document_xml(&rendered);
 

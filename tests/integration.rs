@@ -1,19 +1,19 @@
-//! Integration tests for docx-templater.
+//! Integration tests for docx-templating.
 //!
 //! These tests exercise the public API surface end-to-end, using the
 //! test fixture helpers in `tests/common/`.
 
 mod common;
 
-use docx_templater::docx::validate_package;
-use docx_templater::package::{
+use docx_templating::docx::validate_package;
+use docx_templating::package::{
     InMemoryPackageSource, PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter,
 };
 
 #[test]
 fn smoke_test() {
     // Verify the crate compiles and basic types are accessible
-    let _ = docx_templater::package::InMemoryPackageSource::new();
+    let _ = docx_templating::package::InMemoryPackageSource::new();
 }
 
 // ── Package layer ─────────────────────────────────────────────────────────────
@@ -312,8 +312,8 @@ fn render_conditional_with_variable_substitution() {
 // entirely (not left as blank lines) and the body paragraph must survive.
 
 /// Build a minimal InMemoryPackageSource with the given document XML.
-fn make_source(doc_xml: &[u8]) -> docx_templater::package::InMemoryPackageSource {
-    let mut source = docx_templater::package::InMemoryPackageSource::new();
+fn make_source(doc_xml: &[u8]) -> docx_templating::package::InMemoryPackageSource {
+    let mut source = docx_templating::package::InMemoryPackageSource::new();
     source.add_part(
         "[Content_Types].xml",
         br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
@@ -598,14 +598,14 @@ fn mixed_open_tag_doc() -> Vec<u8> {
 
 #[test]
 fn inline_loop_reports_unsupported_placement() {
-    let error = docx_templater::Template::from_source(make_source(&inline_loop_doc()))
+    let error = docx_templating::Template::from_source(make_source(&inline_loop_doc()))
         .expect_err("an inline loop outside a table row must be rejected at load");
 
     assert!(
         matches!(
             error,
-            docx_templater::Error::Placement(
-                docx_templater::BindingError::UnsupportedInlineLoop { .. }
+            docx_templating::Error::Placement(
+                docx_templating::BindingError::UnsupportedInlineLoop { .. }
             )
         ),
         "expected a typed unsupported inline loop error, got: {error:?}"
@@ -625,14 +625,14 @@ fn inline_loop_reports_unsupported_placement() {
 fn inline_loop_with_empty_array_is_rejected_at_load() {
     // The placement is invalid regardless of the data, so the empty array
     // cannot bypass validation and leave tag text behind.
-    let error = docx_templater::Template::from_source(make_source(&inline_loop_doc()))
+    let error = docx_templating::Template::from_source(make_source(&inline_loop_doc()))
         .expect_err("an inline loop outside a table row must be rejected at load");
 
     assert!(
         matches!(
             error,
-            docx_templater::Error::Placement(
-                docx_templater::BindingError::UnsupportedInlineLoop { .. }
+            docx_templating::Error::Placement(
+                docx_templating::BindingError::UnsupportedInlineLoop { .. }
             )
         ),
         "expected a typed unsupported inline loop error, got: {error:?}"
@@ -641,14 +641,14 @@ fn inline_loop_with_empty_array_is_rejected_at_load() {
 
 #[test]
 fn loop_tag_sharing_a_paragraph_with_text_reports_unsupported_placement() {
-    let error = docx_templater::Template::from_source(make_source(&mixed_open_tag_doc()))
+    let error = docx_templating::Template::from_source(make_source(&mixed_open_tag_doc()))
         .expect_err("a tag sharing its paragraph must be rejected at load");
 
     assert!(
         matches!(
             error,
-            docx_templater::Error::Placement(
-                docx_templater::BindingError::TagSharesContainer { .. }
+            docx_templating::Error::Placement(
+                docx_templating::BindingError::TagSharesContainer { .. }
             )
         ),
         "expected a typed tag shares container error, got: {error:?}"

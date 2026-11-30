@@ -11,7 +11,7 @@ mod common;
 /// Load valid-minimal.docx from disk and verify all required parts are present.
 #[test]
 fn fixture_package_valid_minimal_loads_and_lists_parts() {
-    use docx_templater::package::{PackageSource, ZipPackageSource};
+    use docx_templating::package::{PackageSource, ZipPackageSource};
 
     let bytes = common::load_fixture("package/valid-minimal.docx");
     let src = ZipPackageSource::from_bytes(bytes).expect("should load valid-minimal.docx");
@@ -34,7 +34,7 @@ fn fixture_package_valid_minimal_loads_and_lists_parts() {
 /// Read word/document.xml from valid-minimal.docx and check it is non-empty.
 #[test]
 fn fixture_package_valid_minimal_document_xml_is_readable() {
-    use docx_templater::package::{PackageSource, ZipPackageSource};
+    use docx_templating::package::{PackageSource, ZipPackageSource};
 
     let bytes = common::load_fixture("package/valid-minimal.docx");
     let src = ZipPackageSource::from_bytes(bytes).expect("load");
@@ -54,8 +54,8 @@ fn fixture_package_valid_minimal_document_xml_is_readable() {
 /// Validate package passes for valid-minimal.docx.
 #[test]
 fn fixture_package_valid_minimal_passes_validation() {
-    use docx_templater::docx::validate_package;
-    use docx_templater::package::{PackageSource, ZipPackageSource};
+    use docx_templating::docx::validate_package;
+    use docx_templating::package::{PackageSource, ZipPackageSource};
 
     let bytes = common::load_fixture("package/valid-minimal.docx");
     let src = ZipPackageSource::from_bytes(bytes).expect("load");
@@ -66,8 +66,8 @@ fn fixture_package_valid_minimal_passes_validation() {
 /// missing-document.docx has no word/document.xml — validation must fail.
 #[test]
 fn fixture_package_missing_document_fails_validation() {
-    use docx_templater::docx::validate_package;
-    use docx_templater::package::{PackageSource, ZipPackageSource};
+    use docx_templating::docx::validate_package;
+    use docx_templating::package::{PackageSource, ZipPackageSource};
 
     let bytes = common::load_fixture("package/missing-document.docx");
     let src = ZipPackageSource::from_bytes(bytes).expect("load");
@@ -83,8 +83,8 @@ fn fixture_package_missing_document_fails_validation() {
 /// missing-content-types.docx is missing [Content_Types].xml — validation must fail.
 #[test]
 fn fixture_package_missing_content_types_fails_validation() {
-    use docx_templater::docx::validate_package;
-    use docx_templater::package::{PackageSource, ZipPackageSource};
+    use docx_templating::docx::validate_package;
+    use docx_templating::package::{PackageSource, ZipPackageSource};
 
     let bytes = common::load_fixture("package/missing-content-types.docx");
     let src = ZipPackageSource::from_bytes(bytes).expect("load");
@@ -100,7 +100,7 @@ fn fixture_package_missing_content_types_fails_validation() {
 /// corrupt-zip.bin must fail to open as a ZipPackageSource.
 #[test]
 fn fixture_package_corrupt_zip_returns_error() {
-    use docx_templater::package::ZipPackageSource;
+    use docx_templating::package::ZipPackageSource;
 
     let bytes = common::load_fixture("package/corrupt-zip.bin");
     let result = ZipPackageSource::from_bytes(bytes);
@@ -110,7 +110,7 @@ fn fixture_package_corrupt_zip_returns_error() {
 /// Round-trip: load valid-minimal.docx, write it back out, reload, verify parts.
 #[test]
 fn fixture_package_round_trip_preserves_all_parts() {
-    use docx_templater::package::{
+    use docx_templating::package::{
         PackageSource, PackageWriter, ZipPackageSource, ZipPackageWriter,
     };
     use std::io::Cursor;
@@ -209,7 +209,7 @@ fn fixture_inline_simple_variable_replacement() {
     let bytes = common::load_fixture("inline/simple.docx");
     let ctx = common::load_fixture_json("inline/simple.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load template");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load template");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -227,7 +227,7 @@ fn fixture_inline_split_run_placeholder() {
     let bytes = common::load_fixture("inline/split-run.docx");
     let ctx = common::load_fixture_json("inline/split-run.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load template");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load template");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -246,7 +246,7 @@ fn fixture_inline_special_characters_are_escaped() {
     let ctx = common::load_fixture_json("inline/special-characters.json");
     // Context: {"company": "Ada & Co", "tag": "R&D"}
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load template");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load template");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -276,13 +276,13 @@ fn fixture_inline_special_characters_are_escaped() {
 /// missing-value.docx + MissingValuePolicy::Empty → placeholder replaced with "".
 #[test]
 fn fixture_inline_missing_value_policy_empty() {
-    use docx_templater::{MissingValuePolicy, TemplateOptions};
+    use docx_templating::{MissingValuePolicy, TemplateOptions};
 
     let bytes = common::load_fixture("inline/missing-value.docx");
     let ctx = common::load_fixture_json("inline/missing-value.json"); // {}
 
     let opts = TemplateOptions::default().missing_value_policy(MissingValuePolicy::Empty);
-    let template = docx_templater::Template::from_bytes(bytes)
+    let template = docx_templating::Template::from_bytes(bytes)
         .expect("load")
         .with_options(opts);
     let rendered = template.render(ctx).expect("render");
@@ -301,13 +301,13 @@ fn fixture_inline_missing_value_policy_empty() {
 /// missing-value.docx + MissingValuePolicy::KeepPlaceholder → original tag preserved.
 #[test]
 fn fixture_inline_missing_value_policy_keep_placeholder() {
-    use docx_templater::{MissingValuePolicy, TemplateOptions};
+    use docx_templating::{MissingValuePolicy, TemplateOptions};
 
     let bytes = common::load_fixture("inline/missing-value.docx");
     let ctx = common::load_fixture_json("inline/missing-value.json"); // {}
 
     let opts = TemplateOptions::default().missing_value_policy(MissingValuePolicy::KeepPlaceholder);
-    let template = docx_templater::Template::from_bytes(bytes)
+    let template = docx_templating::Template::from_bytes(bytes)
         .expect("load")
         .with_options(opts);
     let rendered = template.render(ctx).expect("render");
@@ -326,7 +326,7 @@ fn fixture_inline_missing_value_policy_error() {
     let ctx = common::load_fixture_json("inline/missing-value.json"); // {}
 
     // Default policy is Error.
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let result = template.render(ctx);
 
     assert!(
@@ -341,7 +341,7 @@ fn fixture_inline_nested_path_resolution() {
     let bytes = common::load_fixture("inline/nested-path.docx");
     let ctx = common::load_fixture_json("inline/nested-path.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -358,7 +358,7 @@ fn fixture_conditional_simple_if_truthy() {
     let bytes = common::load_fixture("conditional/simple-if.docx");
     let ctx = common::load_fixture_json("conditional/simple-if-true.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -375,7 +375,7 @@ fn fixture_conditional_simple_if_falsy() {
     let bytes = common::load_fixture("conditional/simple-if.docx");
     let ctx = common::load_fixture_json("conditional/simple-if-false.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -392,7 +392,7 @@ fn fixture_conditional_if_else_truthy_shows_then_branch() {
     let bytes = common::load_fixture("conditional/if-else.docx");
     let ctx = common::load_fixture_json("conditional/if-else-vip.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -407,7 +407,7 @@ fn fixture_conditional_if_else_falsy_shows_else_branch() {
     let bytes = common::load_fixture("conditional/if-else.docx");
     let ctx = common::load_fixture_json("conditional/if-else-standard.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -422,7 +422,7 @@ fn fixture_conditional_nested_if_both_true() {
     let bytes = common::load_fixture("conditional/nested-if.docx");
     let ctx = common::load_fixture_json("conditional/nested-if-both-true.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -443,7 +443,7 @@ fn fixture_conditional_nested_if_outer_true_inner_false() {
     let bytes = common::load_fixture("conditional/nested-if.docx");
     let ctx = common::load_fixture_json("conditional/nested-if-outer-true-inner-false.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -464,7 +464,7 @@ fn fixture_conditional_nested_if_outer_false() {
     let bytes = common::load_fixture("conditional/nested-if.docx");
     let ctx = common::load_fixture_json("conditional/nested-if-outer-false.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -487,7 +487,7 @@ fn fixture_loop_simple_paragraph_object_array() {
     let bytes = common::load_fixture("loop/simple-paragraph.docx");
     let ctx = common::load_fixture_json("loop/simple-paragraph.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -508,7 +508,7 @@ fn fixture_loop_paragraph_formatting_preserved() {
     let bytes = common::load_fixture("loop/simple-paragraph.docx");
     let ctx = common::load_fixture_json("loop/simple-paragraph.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -526,7 +526,7 @@ fn fixture_loop_empty_array_removes_loop_paragraphs() {
     let bytes = common::load_fixture("loop/empty-array.docx");
     let ctx = common::load_fixture_json("loop/empty-array.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -546,7 +546,7 @@ fn fixture_loop_primitive_array_current_item() {
     let bytes = common::load_fixture("loop/primitive-array.docx");
     let ctx = common::load_fixture_json("loop/primitive-array.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -563,7 +563,7 @@ fn fixture_loop_object_array_multiple_fields() {
     let bytes = common::load_fixture("loop/object-array.docx");
     let ctx = common::load_fixture_json("loop/object-array.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -581,7 +581,7 @@ fn fixture_loop_non_iterable_returns_error() {
     let bytes = common::load_fixture("loop/non-iterable.docx");
     let ctx = common::load_fixture_json("loop/non-iterable.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let result = template.render(ctx);
 
     assert!(result.is_err(), "non-array iterable must produce an error");
@@ -595,7 +595,7 @@ fn fixture_table_simple_row_loop_produces_correct_rows() {
     let bytes = common::load_fixture("table/simple-row-loop.docx");
     let ctx = common::load_fixture_json("table/simple-row-loop.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -624,7 +624,7 @@ fn fixture_table_simple_row_loop_table_structure_preserved() {
     let bytes = common::load_fixture("table/simple-row-loop.docx");
     let ctx = common::load_fixture_json("table/simple-row-loop.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -645,7 +645,7 @@ fn fixture_table_row_loop_cell_count_preserved() {
     let bytes = common::load_fixture("table/simple-row-loop.docx");
     let ctx = common::load_fixture_json("table/simple-row-loop.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -665,7 +665,7 @@ fn fixture_table_empty_loop_removes_template_rows_keeps_header() {
     let bytes = common::load_fixture("table/empty-loop.docx");
     let ctx = common::load_fixture_json("table/empty-loop.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -681,7 +681,7 @@ fn fixture_table_nested_cell_loop_renders_inner_items() {
     let bytes = common::load_fixture("table/nested-cell-loop.docx");
     let ctx = common::load_fixture_json("table/nested-cell-loop.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -713,7 +713,7 @@ fn fixture_table_conditional_row_truthy_both_rows_visible() {
     let bytes = common::load_fixture("table/conditional-row.docx");
     let ctx = common::load_fixture_json("table/conditional-row-show.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -736,7 +736,7 @@ fn fixture_table_conditional_row_falsy_body_row_removed() {
     let bytes = common::load_fixture("table/conditional-row.docx");
     let ctx = common::load_fixture_json("table/conditional-row-hide.json");
 
-    let template = docx_templater::Template::from_bytes(bytes).expect("load");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load");
     let rendered = template.render(ctx).expect("render");
     let xml = common::extract_document_xml(&rendered);
 
@@ -763,7 +763,7 @@ fn fixture_table_conditional_row_table_structure_always_valid() {
     let bytes = common::load_fixture("table/conditional-row.docx");
 
     // Truthy.
-    let template = docx_templater::Template::from_bytes(bytes.clone()).expect("load truthy");
+    let template = docx_templating::Template::from_bytes(bytes.clone()).expect("load truthy");
     let rendered = template
         .render(common::load_fixture_json("table/conditional-row-show.json"))
         .expect("render truthy");
@@ -773,7 +773,7 @@ fn fixture_table_conditional_row_table_structure_always_valid() {
     );
 
     // Falsy.
-    let template = docx_templater::Template::from_bytes(bytes).expect("load falsy");
+    let template = docx_templating::Template::from_bytes(bytes).expect("load falsy");
     let rendered = template
         .render(common::load_fixture_json("table/conditional-row-hide.json"))
         .expect("render falsy");
@@ -807,7 +807,7 @@ fn table_invalid_placement_across_table_boundary_returns_error() {
   </w:body>
 </w:document>"#;
 
-    let mut source = docx_templater::package::InMemoryPackageSource::new();
+    let mut source = docx_templating::package::InMemoryPackageSource::new();
     source.add_part(
         "[Content_Types].xml",
         br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
@@ -820,7 +820,7 @@ fn table_invalid_placement_across_table_boundary_returns_error() {
 
     // The template may fail at load time (parse error for mismatched endfor)
     // or at render time — either outcome is acceptable as long as we don't panic.
-    let result = docx_templater::Template::from_source(source)
+    let result = docx_templating::Template::from_source(source)
         .and_then(|t| t.render(json!({"items": [{"name": "X"}]})));
 
     // We only assert it does not panic; the error path is acceptable.

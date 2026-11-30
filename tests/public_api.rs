@@ -7,7 +7,7 @@
 
 mod common;
 
-use docx_templater::{Context, Error, IntoContext, Template};
+use docx_templating::{Context, Error, IntoContext, Template};
 use serde::Serialize;
 use serde_json::json;
 
@@ -107,7 +107,7 @@ fn render_to_writer_writes_the_same_package() {
 
 #[test]
 fn the_free_render_function_loads_and_renders_in_one_call() {
-    let rendered = docx_templater::render(
+    let rendered = docx_templating::render(
         "tests/fixtures/inline/simple.docx",
         json!({ "name": "Ada" }),
     )

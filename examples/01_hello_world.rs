@@ -1,9 +1,9 @@
 //! # Hello World
 //!
-//! The simplest possible docx-templater example.
+//! The simplest possible docx-templating example.
 //! Loads a one-paragraph template and substitutes `{{name}}`.
 //!
-//! `docx_templater::render` loads and renders in one call. Use
+//! `docx_templating::render` loads and renders in one call. Use
 //! `Template::from_path` instead when the same template is rendered more than
 //! once, because loading is the expensive step.
 //!
@@ -23,7 +23,7 @@ use std::path::Path;
 fn main() {
     // Load the pre-built template from examples/input/ and render it in one
     // call. Run `cargo run --bin gen-examples` first to create the template.
-    let rendered = docx_templater::render(
+    let rendered = docx_templating::render(
         "examples/input/hello-world.docx",
         json!({ "name": "Ada Lovelace" }),
     )

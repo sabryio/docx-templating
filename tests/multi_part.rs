@@ -2,8 +2,8 @@
 
 mod common;
 
-use docx_templater::package::InMemoryPackageSource;
-use docx_templater::{Template, TemplateOptions};
+use docx_templating::package::InMemoryPackageSource;
+use docx_templating::{Template, TemplateOptions};
 use serde_json::json;
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -221,7 +221,7 @@ fn a_broken_enabled_part_fails_the_render() {
 
     assert!(matches!(
         error,
-        docx_templater::Error::Placement(docx_templater::BindingError::UnclosedBlock { .. })
+        docx_templating::Error::Placement(docx_templating::BindingError::UnclosedBlock { .. })
     ));
 }
 

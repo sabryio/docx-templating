@@ -38,17 +38,17 @@ pub fn load_xml_fixture(path: &str) -> Vec<u8> {
 /// Create a Template from an InMemoryPackageSource.
 #[allow(dead_code)]
 pub fn template_from_source(
-    source: docx_templater::package::InMemoryPackageSource,
-) -> docx_templater::Template<docx_templater::package::InMemoryPackageSource> {
-    docx_templater::Template::from_source(source).expect("Failed to create template from source")
+    source: docx_templating::package::InMemoryPackageSource,
+) -> docx_templating::Template<docx_templating::package::InMemoryPackageSource> {
+    docx_templating::Template::from_source(source).expect("Failed to create template from source")
 }
 
 /// Build a minimal in-memory package around one `word/document.xml`.
 #[allow(dead_code)]
 pub fn source_from_document_xml(
     document_xml: &[u8],
-) -> docx_templater::package::InMemoryPackageSource {
-    let mut source = docx_templater::package::InMemoryPackageSource::new();
+) -> docx_templating::package::InMemoryPackageSource {
+    let mut source = docx_templating::package::InMemoryPackageSource::new();
     source.add_part(
         "[Content_Types].xml",
         br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>"#.to_vec(),
@@ -65,9 +65,10 @@ pub fn source_from_document_xml(
 #[allow(dead_code)]
 pub fn template_from_document_xml(
     document_xml: &[u8],
-) -> docx_templater::Result<docx_templater::Template<docx_templater::package::InMemoryPackageSource>>
-{
-    docx_templater::Template::from_source(source_from_document_xml(document_xml))
+) -> docx_templating::Result<
+    docx_templating::Template<docx_templating::package::InMemoryPackageSource>,
+> {
+    docx_templating::Template::from_source(source_from_document_xml(document_xml))
 }
 
 /// Extract document.xml content from a RenderedDocument.
@@ -77,7 +78,7 @@ pub fn template_from_document_xml(
 /// Panics if the rendered document is not a valid ZIP or doesn't contain
 /// `word/document.xml`.
 #[allow(dead_code)]
-pub fn extract_document_xml(rendered: &docx_templater::RenderedDocument) -> String {
+pub fn extract_document_xml(rendered: &docx_templating::RenderedDocument) -> String {
     extract_part_xml(rendered, "word/document.xml")
 }
 
@@ -90,7 +91,7 @@ pub fn extract_document_xml(rendered: &docx_templater::RenderedDocument) -> Stri
 /// Panics if the rendered document is not a valid ZIP or the named part is
 /// absent.
 #[allow(dead_code)]
-pub fn extract_part_xml(rendered: &docx_templater::RenderedDocument, part: &str) -> String {
+pub fn extract_part_xml(rendered: &docx_templating::RenderedDocument, part: &str) -> String {
     String::from_utf8(extract_part_bytes(rendered, part)).expect("part is not valid UTF-8")
 }
 
@@ -101,7 +102,7 @@ pub fn extract_part_xml(rendered: &docx_templater::RenderedDocument, part: &str)
 /// Panics if the rendered document is not a valid ZIP or the named part is
 /// absent.
 #[allow(dead_code)]
-pub fn extract_part_bytes(rendered: &docx_templater::RenderedDocument, part: &str) -> Vec<u8> {
+pub fn extract_part_bytes(rendered: &docx_templating::RenderedDocument, part: &str) -> Vec<u8> {
     use std::io::{Cursor, Read};
     use zip::ZipArchive;
 

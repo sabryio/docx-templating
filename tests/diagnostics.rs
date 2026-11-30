@@ -1,7 +1,7 @@
 //! Diagnostics: the compiler style error display.
 
-use docx_templater::package::{PackageWriter, ZipPackageWriter};
-use docx_templater::{Diagnostic, Template, diagnose};
+use docx_templating::package::{PackageWriter, ZipPackageWriter};
+use docx_templating::{Diagnostic, Template, diagnose};
 use serde_json::json;
 use std::io::Cursor;
 
@@ -142,7 +142,7 @@ fn an_unreadable_package_falls_back_to_the_message() {
 fn a_package_error_is_displayed_without_a_location() {
     let diagnostic: Diagnostic = diagnose(
         [],
-        &docx_templater::Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
+        &docx_templating::Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
     );
 
     assert_eq!(diagnostic.part(), None);

@@ -56,7 +56,7 @@ pub enum LineBreakPolicy {
 /// # Examples
 ///
 /// ```
-/// use docx_templater::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
+/// use docx_templating::{TemplateOptions, MissingValuePolicy, LineBreakPolicy};
 ///
 /// let options = TemplateOptions::default()
 ///     .missing_value_policy(MissingValuePolicy::Empty)
@@ -132,7 +132,7 @@ impl TemplateOptions {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::TemplateOptions;
+    /// use docx_templating::TemplateOptions;
     ///
     /// let options = TemplateOptions::default().headers_and_footers(true);
     /// assert!(options.headers_and_footers);
@@ -151,7 +151,7 @@ impl TemplateOptions {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::TemplateOptions;
+    /// use docx_templating::TemplateOptions;
     ///
     /// let options = TemplateOptions::default().footnotes(true);
     /// assert!(options.footnotes);
@@ -171,7 +171,7 @@ impl TemplateOptions {
     /// # Examples
     ///
     /// ```
-    /// use docx_templater::{FilterError, TemplateOptions};
+    /// use docx_templating::{FilterError, TemplateOptions};
     /// use serde_json::Value;
     ///
     /// let options = TemplateOptions::default().filter("shout", |value, _| {

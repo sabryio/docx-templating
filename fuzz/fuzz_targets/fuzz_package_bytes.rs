@@ -1,6 +1,6 @@
 #![no_main]
 
-use docx_templater::Template;
+use docx_templating::Template;
 use libfuzzer_sys::fuzz_target;
 use serde_json::json;
 
@@ -12,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     let template = match Template::from_bytes(data.to_vec()) {
         Ok(template) => template,
         Err(error) => {
-            let _ = docx_templater::diagnose(data, &error);
+            let _ = docx_templating::diagnose(data, &error);
             return;
         }
     };

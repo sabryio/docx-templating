@@ -8,7 +8,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 07_certificate`
 
-use docx_templater::{Template, TemplateOptions};
+use docx_templating::{Template, TemplateOptions};
 use serde_json::json;
 use std::path::Path;
 

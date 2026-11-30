@@ -7,7 +7,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 04_report_with_loops`
 
-use docx_templater::Template;
+use docx_templating::Template;
 use serde_json::json;
 use std::path::Path;
 
@@ -24,7 +24,7 @@ fn main() {
                 "head": "Grace Hopper",
                 "headcount": "12",
                 "highlights": [
-                    "Shipped v0.8.0 of docx-templater",
+                    "Shipped v0.8.0 of docx-templating",
                     "Zero production incidents",
                     "3 new hires onboarded"
                 ]

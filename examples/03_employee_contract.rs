@@ -6,7 +6,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 03_employee_contract`
 
-use docx_templater::{Context, Template};
+use docx_templating::{Context, Template};
 use serde::Serialize;
 use std::path::Path;
 

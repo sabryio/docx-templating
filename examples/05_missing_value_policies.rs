@@ -10,7 +10,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 05_missing_value_policies`
 
-use docx_templater::{MissingValuePolicy, Template, TemplateOptions};
+use docx_templating::{MissingValuePolicy, Template, TemplateOptions};
 use serde_json::json;
 use std::path::Path;
 

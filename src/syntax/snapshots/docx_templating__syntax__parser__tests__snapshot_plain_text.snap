@@ -1,15 +1,16 @@
 ---
 source: src/syntax/parser.rs
+assertion_line: 990
 expression: nodes
 ---
 [
-    Comment(
-        CommentNode {
-            text: " This is a comment ",
+    Text(
+        TextNode {
+            text: "Hello World",
             span: Span {
                 part: "<input>",
                 start: 0,
-                end: 23,
+                end: 11,
             },
         },
     ),

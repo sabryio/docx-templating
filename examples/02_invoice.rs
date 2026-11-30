@@ -6,7 +6,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 02_invoice`
 
-use docx_templater::Template;
+use docx_templating::Template;
 use serde_json::json;
 use std::path::Path;
 

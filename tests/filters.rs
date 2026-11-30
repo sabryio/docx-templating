@@ -2,8 +2,8 @@
 
 mod common;
 
-use docx_templater::package::InMemoryPackageSource;
-use docx_templater::{Error, FilterError, RenderError, Template, TemplateOptions};
+use docx_templating::package::InMemoryPackageSource;
+use docx_templating::{Error, FilterError, RenderError, Template, TemplateOptions};
 use serde_json::json;
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -240,7 +240,7 @@ fn a_filter_failure_is_a_clear_error() {
 #[test]
 fn a_bare_missing_value_still_uses_the_policy() {
     let options = TemplateOptions::default()
-        .missing_value_policy(docx_templater::MissingValuePolicy::KeepPlaceholder);
+        .missing_value_policy(docx_templating::MissingValuePolicy::KeepPlaceholder);
     let template = template(&paragraph(
         "{{nickname}} {{nickname | default: \"friend\"}}",
     ))

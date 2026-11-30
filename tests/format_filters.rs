@@ -2,8 +2,8 @@
 
 mod common;
 
-use docx_templater::package::InMemoryPackageSource;
-use docx_templater::{Error, RenderError, Template};
+use docx_templating::package::InMemoryPackageSource;
+use docx_templating::{Error, RenderError, Template};
 use serde_json::json;
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

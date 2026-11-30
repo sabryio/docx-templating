@@ -8,7 +8,7 @@
 
 mod common;
 
-use docx_templater::package::InMemoryPackageSource;
+use docx_templating::package::InMemoryPackageSource;
 use serde_json::json;
 
 /// Build a minimal in-memory package around the given `document.xml`.
@@ -32,7 +32,7 @@ fn render(document_xml: &[u8], context: serde_json::Value) -> String {
     let rendered = template.render(context).expect("render must succeed");
     let xml = common::extract_document_xml(&rendered);
     // Reloading the output proves the rendered package and XML are well formed.
-    docx_templater::Template::from_bytes(rendered.as_bytes().to_vec())
+    docx_templating::Template::from_bytes(rendered.as_bytes().to_vec())
         .expect("rendered document must load");
     xml
 }
@@ -332,13 +332,13 @@ fn loop_wrapping_a_whole_table_reports_a_clear_error() {
   </w:body>
 </w:document>"#;
 
-    let error = docx_templater::Template::from_source(make_source(doc))
+    let error = docx_templating::Template::from_source(make_source(doc))
         .expect_err("looping a whole table must be rejected at load");
 
     assert!(
         matches!(
             error,
-            docx_templater::Error::Placement(docx_templater::BindingError::LoopWrapsTable { .. })
+            docx_templating::Error::Placement(docx_templating::BindingError::LoopWrapsTable { .. })
         ),
         "expected a typed loop wraps table error, got: {error:?}"
     );

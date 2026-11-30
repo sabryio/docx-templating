@@ -11,7 +11,7 @@
 
 mod common;
 
-use docx_templater::{Context, package::ZipPackageSource};
+use docx_templating::{Context, package::ZipPackageSource};
 use proptest::prelude::*;
 use serde_json::Value;
 

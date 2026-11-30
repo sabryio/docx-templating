@@ -1,7 +1,7 @@
 #![no_main]
 
-use docx_templater::Template;
-use docx_templater::package::InMemoryPackageSource;
+use docx_templating::Template;
+use docx_templating::package::InMemoryPackageSource;
 use libfuzzer_sys::fuzz_target;
 use serde_json::json;
 
@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
         Ok(template) => template,
         Err(error) => {
             // Formatting a load error must never panic on a hostile span.
-            let _ = docx_templater::diagnose(data, &error);
+            let _ = docx_templating::diagnose(data, &error);
             return;
         }
     };

@@ -1,6 +1,6 @@
 //! # Batch Render — Parse Once, Render Many
 //!
-//! Demonstrates the key architectural insight of docx-templater:
+//! Demonstrates the key architectural insight of docx-templating:
 //! `Template` is parsed **once at load time** and can be rendered against
 //! any number of contexts without reparsing.
 //!
@@ -9,7 +9,7 @@
 //! **First run:** `cargo run --bin gen-examples`
 //! **Then:** `cargo run --example 10_batch_render`
 
-use docx_templater::{Context, Template};
+use docx_templating::{Context, Template};
 use serde::Serialize;
 use std::path::Path;
 

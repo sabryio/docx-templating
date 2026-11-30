@@ -6,7 +6,7 @@
 
 mod common;
 
-use docx_templater::{Context, RenderedDocument, Template, TemplateOptions};
+use docx_templating::{Context, RenderedDocument, Template, TemplateOptions};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ fn the_public_types_are_send_and_sync() {
     assert_send_sync::<Context>();
     assert_send_sync::<RenderedDocument>();
     assert_send_sync::<TemplateOptions>();
-    assert_send_sync::<docx_templater::Error>();
+    assert_send_sync::<docx_templating::Error>();
 }
 
 #[test]

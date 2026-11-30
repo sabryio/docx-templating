@@ -1,5 +1,6 @@
 ---
 source: src/syntax/parser.rs
+assertion_line: 996
 expression: nodes
 ---
 [
@@ -9,9 +10,6 @@ expression: nodes
                 Path {
                     segments: [
                         Field(
-                            "user",
-                        ),
-                        Field(
                             "name",
                         ),
                     ],
@@ -20,7 +18,7 @@ expression: nodes
             span: Span {
                 part: "<input>",
                 start: 0,
-                end: 13,
+                end: 8,
             },
         },
     ),
