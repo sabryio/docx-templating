@@ -531,6 +531,31 @@ A render runs four steps:
 - **Safe output:** all inserted text is escaped, and ZIP entry names are validated against path traversal.
 - **Bounded reads:** a ZIP entry whose declared uncompressed size exceeds 100 MiB is rejected with `PackageError::EntrySizeExceeded`.
 
+## Performance
+
+Rendering is linear in the number of tags and blocks. There is no per tag or per iteration scan of the rest of the document, so a document with 10,000 placeholders costs about 10,000 times one tag.
+
+Indicative timings from `benches/pipeline.rs`. Each row is one `cargo bench` iteration, and the render rows include writing the output package:
+
+| Workload | Time | Throughput |
+|---|---|---|
+| Load, 10,000 placeholders | 50 ms | about 200k tags/s |
+| Load, 10,000 paragraphs without tags | 32 ms | about 310k blocks/s |
+| Render, 10,000 placeholders | 44 ms | about 230k tags/s |
+| Render, 10,000 paragraphs without tags | 16 ms | about 625k blocks/s |
+| Paragraph loop, 1,000 items | 9 ms | about 110k items/s |
+| Table row loop, 1,000 items | 17 ms | about 60k items/s |
+
+A tag costs roughly 4 microseconds end to end, and a table row loop costs about 17 microseconds per row because each row is cloned and stripped of its tags.
+
+These numbers come from an Intel Core i5-10500H running Windows 11 with rustc 1.99.1, best of several runs while an editor and a language server were also running. Measurements on that kind of shared laptop move by tens of percent between runs, so treat the table as an order of magnitude and run the suite on an idle machine for your own baseline:
+
+```bash
+cargo bench
+```
+
+The suites assert that they rendered the expected number of blocks before they time anything, so a broken fixture fails the run instead of reporting a fast number. `tests/stress.rs` adds a correctness gate for the same shapes: 5,000 blocks, 50 nested loops, and a byte identical round trip of an untouched document.
+
 ## Architecture
 
 The crate is one library with a pure core:
@@ -595,6 +620,14 @@ cargo build
 ```bash
 cargo test --all-features
 ```
+
+### Benchmarks
+
+```bash
+cargo bench
+```
+
+Criterion writes its report to `target/criterion`. The suite has three groups: `load` for parsing and binding, `render` for evaluation plus the package write, and `loop` for paragraph and table row duplication. The current numbers are in [Performance](#performance).
 
 ### Quality Checks
 

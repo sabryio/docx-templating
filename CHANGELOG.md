@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: benchmarks
+
+- ✅ **A Criterion benchmark suite.** `benches/pipeline.rs` measures three stages in three groups: `load` parses and binds a package, `render` evaluates a loaded template and writes the result package, and `loop` duplicates blocks through a paragraph loop and a table row loop. Each loop fixture is checked against the expected block count and last item before timing, so a broken fixture fails the run.
+- ✅ **Numbers in the README.** The new Performance section lists the measured times and throughputs, the machine they came from, and a note about variance on a shared host.
+
 ### Documented: loop metadata and the current item
 
 - ✅ **Loop metadata is documented.** `{{@index}}`, `{{@first}}` and `{{@last}}` are described in the README with examples for numbering, separators and conditions.

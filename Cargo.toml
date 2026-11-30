@@ -32,6 +32,13 @@ jiff = { version = "1.0.3", optional = true }
 [dev-dependencies]
 proptest = "1.12.0"
 insta = "1.49.0"
+criterion = { version = "0.8.2", default-features = false, features = [
+    "cargo_bench_support",
+] }
+
+[[bench]]
+name = "pipeline"
+harness = false
 
 [[bin]]
 name = "gen-fixtures"
