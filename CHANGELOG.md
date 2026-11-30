@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: the published crate no longer ships binaries
+
+- ✅ **No `cargo install` for a library.** crates.io advertises `cargo install docx-templating` because the package declared two binary targets, `gen-fixtures` and `gen-examples`. Both moved to a private `xtask` package with `publish = false`, so the published crate now has one library target and no others. Run them with `cargo xtask gen-fixtures` and `cargo xtask gen-examples` from the repository root.
+- **Packaging:** `xtask/` is excluded from the published package, and the fuzz crate is excluded from the workspace. This takes effect on crates.io with the next release, because `1.0.0-rc.1` is immutable.
+
 ### Added: benchmarks
 
 - ✅ **A Criterion benchmark suite.** `benches/pipeline.rs` measures three stages in three groups: `load` parses and binds a package, `render` evaluates a loaded template and writes the result package, and `loop` duplicates blocks through a paragraph loop and a table row loop. Each loop fixture is checked against the expected block count and last item before timing, so a broken fixture fails the run.

@@ -629,6 +629,17 @@ cargo bench
 
 Criterion writes its report to `target/criterion`. The suite has three groups: `load` for parsing and binding, `render` for evaluation plus the package write, and `loop` for paragraph and table row duplication. The current numbers are in [Performance](#performance).
 
+### Repository Tasks
+
+Two generators write the files that the tests and the examples read. They live in the private `xtask` package, which is not published, so the crate that reaches crates.io has no binaries:
+
+```bash
+cargo xtask gen-fixtures   # writes tests/fixtures/
+cargo xtask gen-examples   # writes examples/input/
+```
+
+Both write relative to the working directory, so run them from the repository root. The generated files are committed, so a fresh clone does not need to run either one.
+
 ### Quality Checks
 
 ```bash

@@ -1,10 +1,10 @@
-//! Fixture generator binary.
+//! Fixture generator task.
 //!
 //! Writes every `.docx` file required by the test suite into `tests/fixtures/`.
-//! Run with:
+//! Run it from the repository root with:
 //!
 //! ```shell
-//! cargo run --bin gen-fixtures
+//! cargo xtask gen-fixtures
 //! ```
 //!
 //! Generated files are committed to the repository so tests can load them from
@@ -552,7 +552,8 @@ boundaries in an ambiguous way. See integration test: table_invalid_row_range_re
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
-fn main() {
+/// Generate every fixture the test suite needs.
+pub fn run() {
     println!("Generating test fixtures into tests/fixtures/ ...");
     gen_phase1();
     gen_phase2();

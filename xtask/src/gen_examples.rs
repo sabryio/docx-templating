@@ -1,10 +1,11 @@
-//! Example template generator.
+//! Example template generator task.
 //!
 //! Writes every `.docx` template required by the `examples/` programs into
-//! `examples/input/`. Run once before running any example:
+//! `examples/input/`. Run it once from the repository root before running any
+//! example:
 //!
 //! ```shell
-//! cargo run --bin gen-examples
+//! cargo xtask gen-examples
 //! cargo run --example 01_hello_world
 //! ```
 //!
@@ -290,7 +291,8 @@ fn gen_renewal_letter() {
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
-fn main() {
+/// Generate every example template.
+pub fn run() {
     println!("Generating example templates into examples/input/ ...");
     std::fs::create_dir_all("examples/input").expect("create examples/input");
     std::fs::create_dir_all("examples/output").expect("create examples/output");

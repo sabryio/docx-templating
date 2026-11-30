@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Repository tooling for docx-templating"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+docx-templating = { path = "..", default-features = false }

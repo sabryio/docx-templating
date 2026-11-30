@@ -11,7 +11,7 @@ repository = "https://github.com/sabryio/docx-templating"
 license = "MIT OR Apache-2.0"
 keywords = ["docx", "template", "document", "generation", "office"]
 categories = ["text-processing", "template-engine"]
-exclude = ["/fuzz", "/.github"]
+exclude = ["/fuzz", "/.github", "/xtask"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -40,13 +40,9 @@ criterion = { version = "0.8.2", default-features = false, features = [
 name = "pipeline"
 harness = false
 
-[[bin]]
-name = "gen-fixtures"
-path = "src/bin/gen_fixtures.rs"
-
-[[bin]]
-name = "gen-examples"
-path = "src/bin/gen_examples.rs"
+[workspace]
+members = ["xtask"]
+exclude = ["fuzz"]
 
 [[example]]
 name = "01_hello_world"
