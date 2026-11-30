@@ -64,6 +64,17 @@ pub fn extract_document_xml(rendered: &docx_templater::RenderedDocument) -> Stri
 /// absent.
 #[allow(dead_code)]
 pub fn extract_part_xml(rendered: &docx_templater::RenderedDocument, part: &str) -> String {
+    String::from_utf8(extract_part_bytes(rendered, part)).expect("part is not valid UTF-8")
+}
+
+/// Extract the raw bytes of any named part from a RenderedDocument ZIP.
+///
+/// # Panics
+///
+/// Panics if the rendered document is not a valid ZIP or the named part is
+/// absent.
+#[allow(dead_code)]
+pub fn extract_part_bytes(rendered: &docx_templater::RenderedDocument, part: &str) -> Vec<u8> {
     use std::io::{Cursor, Read};
     use zip::ZipArchive;
 
@@ -73,8 +84,7 @@ pub fn extract_part_xml(rendered: &docx_templater::RenderedDocument, part: &str)
         .by_name(part)
         .unwrap_or_else(|_| panic!("{} not found in rendered document", part));
 
-    let mut content = String::new();
-    file.read_to_string(&mut content)
-        .expect("Failed to read part");
+    let mut content = Vec::new();
+    file.read_to_end(&mut content).expect("Failed to read part");
     content
 }
