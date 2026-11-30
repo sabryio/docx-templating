@@ -29,11 +29,11 @@ Every phase of the roadmap is now implemented. The main document is always rende
 
 ## Features
 
-- **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
+- **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{item}}` and `{{.}}` (current item in a loop)
 - **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
 - **Conditionals:** `{% if condition %} ... {% elif condition %} ... {% else %} ... {% endif %}`
 - **Arithmetic:** `{{price * quantity}}`, `{{subtotal - discount}}`, `{{(price + tax) * quantity | fixed: 2}}`
-- **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
+- **Loops:** `{% for item in items %} ... {% endfor %}` for paragraphs and table rows, with `{{@index}}`, `{{@first}}` and `{{@last}}`
 - **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
 - **Multi-paragraph/row blocks:** tag lines on their own paragraphs or rows are deleted cleanly with no empty lines or rows left behind
 - **Conditional rows:** `{% if %}` aligned with a table row removes the row when false
@@ -313,7 +313,7 @@ Iterate over an array. Tag paragraphs are removed; the body paragraph is duplica
 {% endfor %}
 ```
 
-**Primitive array** (use `{{.}}` for the current element):
+**Primitive array** (the loop variable and `{{.}}` both refer to the element):
 
 ```
 {% for tag in tags %}
@@ -354,6 +354,41 @@ The whole row is cloned once per element; tag text is stripped from each copy.
 | {{item.name}}        |
 | {% endif %}          |
 ```
+
+#### Loop metadata
+
+Three values describe the current iteration. They work in text, in filters and in conditions.
+
+| Tag | Value |
+|---|---|
+| `{{@index}}` | Zero based position of the item |
+| `{{@first}}` | `true` on the first item |
+| `{{@last}}` | `true` on the last item |
+
+```
+{% for item in items %}
+{{@index + 1}}. {{item.name}}{% if not @last %},{% endif %}
+{% endfor %}
+```
+
+Details:
+
+- `@index` is zero based, so add one for the numbering people expect.
+- In nested loops `@index` refers to the innermost loop. The outer index cannot be read.
+- Outside a loop a metadata tag reports `RenderError::MetaOutsideLoop` with the name.
+- An unknown name such as `@count` reports a render error that names it.
+
+#### The current item
+
+`{{.}}` always means the current item, whatever the loop variable is called. The loop variable works too, so with `{"tags": ["a", "b"]}` both forms render the same text:
+
+```
+{% for tag in tags %}
+{{tag}} and {{.}}
+{% endfor %}
+```
+
+Use `{{.}}` for a primitive array, because it survives renaming the loop variable and matches the Mustache and Docxtemplater form. Use the name when the item is an object, since `{{item.name}}` reaches a field and `{{.}}` cannot. Rendering an object directly reports `RenderError::CannotConvertToText` with the value type `object`.
 
 ### Missing Value Policy
 

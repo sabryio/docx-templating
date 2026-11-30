@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Documented: loop metadata and the current item
+
+- ✅ **Loop metadata is documented.** `{{@index}}`, `{{@first}}` and `{{@last}}` are described in the README with examples for numbering, separators and conditions.
+- ✅ **The named loop variable is documented.** `{{item}}` and `{{.}}` both refer to the current element when the array holds primitives, and the README now explains when to use each form.
+- **Specification:** BR-012 now covers the named loop variable and the object caveat, and the new BR-044 defines the metadata values and their errors.
+- **Tests:** two evaluator tests cover a named primitive element and metadata used inside a condition.
+
 ## [1.0.0-rc.1] - 2026-11-30
 
 ### Release candidate

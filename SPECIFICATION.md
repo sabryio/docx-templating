@@ -392,6 +392,7 @@ reference `quick_xml`, `zip`, the filesystem, IO, or the adapters.
 - And a context with `{"tags": ["rust", "docx", "template"]}`
 - When rendered
 - Then each tag value is accessible via `.` (current item)
+- And each tag value is also accessible through the loop variable, so `{{tag}}` and `{{.}}` render the same text
 
 ---
 
@@ -592,7 +593,7 @@ Path segments are separated by `.` (dot). `user.name` resolves as: get field "us
 Numeric path segments resolve as array indices. `items.0` accesses the first element of the `items` array.
 
 **BR-012: Current Item Reference**  
-Inside a loop, `.` (single dot) refers to the current iteration value.
+Inside a loop, `.` (single dot) refers to the current iteration value. The loop variable also refers to the same value, so `{% for item in items %}{{item}}{% endfor %}` renders an array of strings or numbers. When the element is an object, a field must be named, as in `{{item.name}}`; rendering the object itself produces `RenderError::CannotConvertToText` with the value type `object`.
 
 **BR-013: Missing Field Behavior**  
 When a path segment does not exist, behavior depends on `MissingValuePolicy`:
@@ -676,6 +677,9 @@ Each loop iteration creates a new scope. The loop variable shadows any outer var
 
 **BR-043: Nested Loop Access**  
 Inner loops can access outer loop variables. Variable resolution checks innermost scope first, then outer scopes.
+
+**BR-044: Loop Metadata**  
+Inside a loop, `@index`, `@first` and `@last` describe the current iteration. `@index` is zero based, `@first` is true on the first iteration and `@last` is true on the last one. The three values resolve in text, filters and conditions. They always refer to the innermost loop. A metadata name used outside a loop produces `RenderError::MetaOutsideLoop`, and an unknown name produces a render error that names it.
 
 ---
 

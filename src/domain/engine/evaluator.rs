@@ -1936,6 +1936,30 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_variable_names_a_primitive_element() {
+        let children = vec![
+            paragraph("{% for tag in tags %}"),
+            paragraph("{{tag}}|{{.}}"),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(children, json!({"tags": ["a", "b"]}));
+        assert_eq!(out.text(), "a|ab|b");
+    }
+
+    #[test]
+    fn loop_metadata_works_inside_a_condition() {
+        let children = vec![
+            paragraph("{% for tag in tags %}"),
+            paragraph(
+                "{% if @first %}first:{% endif %}{{@index}}:{{tag}}{% if not @last %},{% endif %}",
+            ),
+            paragraph("{% endfor %}"),
+        ];
+        let out = render(children, json!({"tags": ["a", "b"]}));
+        assert_eq!(out.text(), "first:0:a,1:b");
+    }
+
+    #[test]
     fn inline_conditional_replaces_the_whole_tag_span() {
         let body = vec![paragraph("a{% if x %}b{% else %}c{% endif %}d")];
         let yes = render(body.clone(), json!({"x": true}));
