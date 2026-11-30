@@ -422,6 +422,21 @@ impl Detail {
             } => Self::for_optional_part(part.as_deref()).help(format!(
                 "'{operator}' orders numbers and strings; {left} and {right} have no order"
             )),
+            RenderError::ArithmeticType {
+                operator,
+                actual,
+                part,
+            } => Self::for_optional_part(part.as_deref()).help(format!(
+                "'{operator}' works on numbers; the value is {actual}"
+            )),
+            RenderError::DivisionByZero { operator, part } => {
+                Self::for_optional_part(part.as_deref())
+                    .help(format!("'{operator}' needs a non zero right operand"))
+            }
+            RenderError::ArithmeticOverflow { operator, part } => {
+                Self::for_optional_part(part.as_deref())
+                    .help(format!("'{operator}' produced a number too large to represent"))
+            }
             RenderError::InvalidLiteral { literal, part } => {
                 Self::for_optional_part(part.as_deref()).help(format!(
                     "'{literal}' is not a number; write an integer or decimal such as 42 or 2.5"

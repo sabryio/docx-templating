@@ -185,14 +185,111 @@ fn comparison_operator_parser(
     .parse_next(input)
 }
 
-/// Parse a value: a parenthesized expression, a literal, or a filtered path.
+/// Parse an arithmetic expression, then any filters.
+///
+/// A filter applies to the whole arithmetic result, so
+/// `price * quantity | fixed: 2` formats the product. To format one operand,
+/// group it first: `(price | round: 2) * quantity`.
 fn value_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let value = additive_expression_parser.parse_next(input)?;
+
+    let filters: Vec<FilterCall> = repeat(
+        0..,
+        preceded(delimited(space0, '|', space0), filter_call_parser),
+    )
+    .parse_next(input)?;
+
+    if filters.is_empty() {
+        Ok(value)
+    } else {
+        Ok(Expression::Filter(FilterExpression {
+            value: Box::new(value),
+            filters,
+        }))
+    }
+}
+
+/// Parse `+` and `-` separated terms, the lowest arithmetic precedence.
+fn additive_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let first = multiplicative_expression_parser.parse_next(input)?;
+    let rest: Vec<(ArithmeticOperator, Expression)> = repeat(
+        0..,
+        (
+            delimited(space0, additive_operator_parser, space0),
+            multiplicative_expression_parser,
+        ),
+    )
+    .parse_next(input)?;
+    Ok(fold_arithmetic(first, rest))
+}
+
+/// Parse an additive operator.
+fn additive_operator_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<ArithmeticOperator> {
+    one_of(('+', '-'))
+        .map(|operator| match operator {
+            '+' => ArithmeticOperator::Add,
+            _ => ArithmeticOperator::Subtract,
+        })
+        .parse_next(input)
+}
+
+/// Parse `*`, `/` and `%` separated factors.
+fn multiplicative_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    let first = unary_expression_parser.parse_next(input)?;
+    let rest: Vec<(ArithmeticOperator, Expression)> = repeat(
+        0..,
+        (
+            delimited(space0, multiplicative_operator_parser, space0),
+            unary_expression_parser,
+        ),
+    )
+    .parse_next(input)?;
+    Ok(fold_arithmetic(first, rest))
+}
+
+/// Parse a multiplicative operator.
+fn multiplicative_operator_parser(
+    input: &mut LocatingSlice<&str>,
+) -> winnow::Result<ArithmeticOperator> {
+    one_of(('*', '/', '%'))
+        .map(|operator| match operator {
+            '*' => ArithmeticOperator::Multiply,
+            '/' => ArithmeticOperator::Divide,
+            _ => ArithmeticOperator::Remainder,
+        })
+        .parse_next(input)
+}
+
+/// Fold a left associative chain of arithmetic operators.
+fn fold_arithmetic(first: Expression, rest: Vec<(ArithmeticOperator, Expression)>) -> Expression {
+    rest.into_iter().fold(first, |left, (operator, right)| {
+        Expression::Arithmetic(ArithmeticExpression {
+            left: Box::new(left),
+            operator,
+            right: Box::new(right),
+        })
+    })
+}
+
+/// Parse a negative expression or a primary value.
+fn unary_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
+    alt((
+        primary_expression_parser,
+        preceded(('-', space0), unary_expression_parser)
+            .map(|expr| Expression::Negate(Box::new(expr))),
+    ))
+    .parse_next(input)
+}
+
+/// Parse a parenthesized expression, a literal or a path.
+fn primary_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
     alt((
         parenthesized_expression_parser,
         string_literal_expression_parser,
         number_literal_expression_parser,
-        filtered_path_expression_parser,
+        path_expression_parser,
     ))
+    .map(keyword_literal)
     .parse_next(input)
 }
 
@@ -274,25 +371,6 @@ fn number_literal_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Stri
         .parse_next(input)
 }
 
-/// Parse a path followed by zero or more `| filter` calls.
-fn filtered_path_expression_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Expression> {
-    let value = path_expression_parser.parse_next(input)?;
-    let filters: Vec<FilterCall> = repeat(
-        0..,
-        preceded(delimited(space0, '|', space0), filter_call_parser),
-    )
-    .parse_next(input)?;
-
-    if filters.is_empty() {
-        Ok(keyword_literal(value))
-    } else {
-        Ok(Expression::Filter(FilterExpression {
-            value: Box::new(value),
-            filters,
-        }))
-    }
-}
-
 /// Turn a standalone `true`, `false` or `null` path into a literal.
 ///
 /// These names stay available as a path when they are part of a longer path or
@@ -353,7 +431,7 @@ fn quoted_argument_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<Str
 /// Parse an unquoted argument such as `2`, `de_DE` or `false`.
 fn bare_argument_parser(input: &mut LocatingSlice<&str>) -> winnow::Result<String> {
     take_while(1.., |c: char| {
-        !c.is_whitespace() && !matches!(c, '|' | '}' | '%' | ':')
+        !c.is_whitespace() && !matches!(c, '|' | '}' | '%' | ':' | '(' | ')')
     })
     .map(|text: &str| text.to_owned())
     .parse_next(input)
@@ -1094,5 +1172,73 @@ Upgrade to premium!
         assert!(
             matches!(&nodes[0], Node::If(if_node) if matches!(if_node.condition, Expression::Comparison(_)))
         );
+    }
+
+    #[test]
+    fn test_multiplication_binds_tighter_than_addition() {
+        let expression = parse_expression("1 + 2 * 3").unwrap();
+        match expression {
+            Expression::Arithmetic(sum) => {
+                assert_eq!(sum.operator, ArithmeticOperator::Add);
+                assert!(matches!(
+                    sum.right.as_ref(),
+                    Expression::Arithmetic(product)
+                        if product.operator == ArithmeticOperator::Multiply
+                ));
+            }
+            other => panic!("Expected Add expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_arithmetic_parentheses_override_precedence() {
+        let expression = parse_expression("(1 + 2) * 3").unwrap();
+        match expression {
+            Expression::Arithmetic(product) => {
+                assert_eq!(product.operator, ArithmeticOperator::Multiply);
+                assert!(matches!(
+                    product.left.as_ref(),
+                    Expression::Arithmetic(sum) if sum.operator == ArithmeticOperator::Add
+                ));
+            }
+            other => panic!("Expected Multiply expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_unary_minus_parses_around_a_group() {
+        let expression = parse_expression("-(2 + 3)").unwrap();
+        assert!(
+            matches!(expression, Expression::Negate(_)),
+            "{expression:?}"
+        );
+    }
+
+    #[test]
+    fn test_filter_applies_to_the_arithmetic_result() {
+        let expression = parse_expression("price * quantity | fixed: 2").unwrap();
+        match expression {
+            Expression::Filter(filter) => {
+                assert!(matches!(
+                    filter.value.as_ref(),
+                    Expression::Arithmetic(arithmetic)
+                        if arithmetic.operator == ArithmeticOperator::Multiply
+                ));
+                assert_eq!(filter.filters[0].argument.as_deref(), Some("2"));
+            }
+            other => panic!("Expected Filter expression, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parenthesized_operand_keeps_its_filter() {
+        let expression = parse_expression("(price | round: 2) * quantity").unwrap();
+        match expression {
+            Expression::Arithmetic(product) => {
+                assert_eq!(product.operator, ArithmeticOperator::Multiply);
+                assert!(matches!(product.left.as_ref(), Expression::Filter(_)));
+            }
+            other => panic!("Expected Multiply expression, found {other:?}"),
+        }
     }
 }

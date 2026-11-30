@@ -7,6 +7,8 @@
 //!
 //! - **Variable replacement**: `{{user.name}}` with nested path support
 //! - **Conditionals**: `{% if condition %} ... {% else %} ... {% endif %}`
+//! - **Comparisons and boolean logic**: `{% if total > 100 and paid %}`
+//! - **Arithmetic**: `{{price * quantity}}`, `{{subtotal - discount}}`
 //! - **Loops**: `{% for item in items %} ... {% endfor %}`
 //! - **Filters**: `{{name | upper}}`, `{{nickname | default: "friend"}}`,
 //!   `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, and custom

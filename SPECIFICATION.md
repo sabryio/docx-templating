@@ -581,6 +581,9 @@ A condition MAY compare two value expressions with `==`, `!=`, `<`, `<=`, `>`, `
 **BR-016: Boolean Logic**  
 A condition MAY combine expressions with `and`, `or`, `not` and parentheses: `{% if active and verified %}`, `{% if not (draft or revised) %}`. `not` binds tighter than `and`, and `and` binds tighter than `or`; parentheses override that order. `and` returns false and stops without evaluating its right side when the left side is falsy, and `or` returns true and stops when the left side is truthy, so a comparison that would fail on the skipped side never runs.
 
+**BR-017: Arithmetic Expressions**  
+A placeholder or condition MAY compute with `+`, `-`, `*`, `/` and `%`: `{{price * quantity}}`, `{{(subtotal - discount) | fixed: 2}}`. `*`, `/` and `%` bind tighter than `+` and `-`, parentheses override that order, and a leading `-` negates a value. Both operands MUST be numbers; any other value produces `RenderError::ArithmeticType`, and division or remainder by zero produces `RenderError::DivisionByZero`. Integer operands produce an integer result when the operation is exact, so `{{2 * 3}}` writes `6` and `{{10 / 4}}` writes `2.5`. A filter written after an arithmetic expression applies to the whole result.
+
 ---
 
 ### 3.3 Truthiness Rules
@@ -1996,19 +1999,7 @@ Phase 2 (XML) ← Foundation for rendering
 - Opens questions about operator precedence
 - What about floating-point precision?
 
-**Current Decision:** NOT in v1.0. Can be added in v1.1+ if demand exists.
-
-**Workaround:** Users can pre-calculate in context:
-
-```rust
-context = json!({
-    "item": {
-        "price": 10.0,
-        "quantity": 3,
-        "total": 30.0  // Pre-calculated
-    }
-});
-```
+**Current Decision:** Implemented. Templates support `+`, `-`, `*`, `/`, `%` and unary minus with the usual precedence, as in `{{item.price * item.quantity}}` and `{% if subtotal - discount > 0 %}`. Both operands must be numbers, division by zero is a typed error, and integer results stay integers. Floating point follows `f64`, so a caller that needs decimal currency rounding should format the result with `fixed` or `round`.
 
 ---
 
@@ -2331,8 +2322,6 @@ enum PackageError {
 
 **Not in v1.0, maybe v2.0+:**
 
-- Arithmetic expressions
-- Custom filters/helpers
 - Image replacement
 - Dynamic relationship management
 - Chart data binding

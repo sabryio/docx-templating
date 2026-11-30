@@ -30,6 +30,7 @@ Every phase of the roadmap is now implemented. The main document is always rende
 - **Variable substitution:** `{{user.name}}`, `{{items.0}}`, `{{.}}` (current item in a loop)
 - **Filters:** `{{name | upper}}`, `{{nickname | default: "friend"}}`, `{{items | len}}`, `{{total | round: 2}}`, `{{created_at | date: "%Y-%m-%d"}}`, chains such as `{{name | trim | upper}}`, and custom filters on `TemplateOptions`
 - **Conditionals:** `{% if condition %} ... {% else %} ... {% endif %}`
+- **Arithmetic:** `{{price * quantity}}`, `{{subtotal - discount}}`, `{{(price + tax) * quantity | fixed: 2}}`
 - **Loops:** `{% for item in items %} ... {% endfor %}` — paragraphs and table rows
 - **Table-row loops:** loop markers inside a `<w:tr>` duplicate the entire row per element
 - **Multi-paragraph/row blocks:** tag lines on their own paragraphs or rows are deleted cleanly with no empty lines or rows left behind
@@ -226,6 +227,30 @@ A condition can compare values and combine the results:
 The operands can be paths, literals, filtered values or parenthesized expressions, so `{% if items | len > 0 %}` and `{% if (total > limit and paid) or approved %}` both work. Equality compares any two values and treats `10` and `10.0` as equal. Ordering works for two numbers or two strings; mixing them reports `RenderError::InvalidComparison` with both types. `not` binds tighter than `and`, and `and` binds tighter than `or`. `and` and `or` short circuit, so the side that cannot change the result is not evaluated.
 
 Comparisons belong in a condition. Using one as text or as a loop iterable reports `RenderError::ExpressionNotSupported` with a hint.
+
+#### Arithmetic
+
+Placeholders and conditions can do arithmetic with `+`, `-`, `*`, `/` and `%`:
+
+```
+{{price * quantity}}
+{{subtotal - discount}}
+{{(price + tax) * quantity | fixed: 2}}
+{% if price * quantity > 100 %}Approval required.{% endif %}
+```
+
+`*`, `/` and `%` bind tighter than `+` and `-`, and parentheses override
+either. A leading minus negates a value, as in `{{-balance}}`. Integer results
+stay integers and keep full precision, so `{{2 * 3}}` writes `6` and
+`{{10 / 4}}` writes `2.5`.
+
+Arithmetic works on numbers only. A string, boolean, array, object or missing
+value reports `RenderError::ArithmeticType`, and division or remainder by zero
+reports `RenderError::DivisionByZero`.
+
+A filter after an arithmetic expression applies to the whole result, so
+`{{price * quantity | fixed: 2}}` formats the product. To format one operand,
+group it first: `{{(price | round: 2) * quantity}}`.
 
 ### Loops
 

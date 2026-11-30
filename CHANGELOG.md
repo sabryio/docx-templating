@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Arithmetic expressions
+
+- ✅ **Arithmetic in placeholders and conditions.** `{{price * quantity}}`, `{{subtotal - discount}}`, `{{(price + tax) * 2}}` and `{% if price * quantity > 100 %}` now work with `+`, `-`, `*`, `/` and `%`.
+- ✅ **The usual precedence, plus unary minus.** `*`, `/` and `%` bind tighter than `+` and `-`, parentheses override either, and a leading `-` negates a value as in `{{-balance}}`.
+- ✅ **Integers stay exact.** Integer operands produce an integer result when the operation is exact, so `{{2 * 3}}` writes `6` and `{{10 / 4}}` writes `2.5`. Large integers keep full precision.
+- ✅ **Filters apply to the whole result.** `{{price * quantity | fixed: 2}}` formats the product, and `{{(price | round: 2) * quantity}}` formats one operand before the arithmetic.
+- ✅ **Typed arithmetic errors.** A string, boolean, array, object or missing value reports `RenderError::ArithmeticType`, division or remainder by zero reports `RenderError::DivisionByZero`, and an out of range result reports `RenderError::ArithmeticOverflow`. Each renders a help line in `Template::diagnostic`.
+- **Tests:** `tests/arithmetic.rs` covers each operator, precedence, parentheses, unary minus, large integers, paths as operands, arithmetic in conditions, filters on results and operands, loops, and the error cases.
+
 ### Added: Number and date filters
 
 - ✅ **Four number filters:** `round: 2` rounds half away from zero, `fixed: 2` writes exactly two decimal places as text, `thousands` groups the integer digits with an optional separator, and `percent: 1` multiplies by 100 and appends `%`. They accept JSON numbers and numeric strings and chain with the existing filters, as in `{{total | round: 2 | thousands}}`.

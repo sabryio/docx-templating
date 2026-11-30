@@ -92,6 +92,35 @@ pub enum RenderError {
         part: Option<String>,
     },
 
+    /// An arithmetic operator received a value that is not a number.
+    #[error("cannot apply '{operator}' to {actual}{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    ArithmeticType {
+        /// The operator as written in the template.
+        operator: String,
+        /// The type that is not a number.
+        actual: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// Division or remainder by zero.
+    #[error("cannot apply '{operator}' by zero{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    DivisionByZero {
+        /// The operator as written in the template.
+        operator: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
+    /// Arithmetic produced a value outside the supported number range.
+    #[error("arithmetic '{operator}' produced a value outside the supported range{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
+    ArithmeticOverflow {
+        /// The operator as written in the template.
+        operator: String,
+        /// DOCX part where the error occurred, if known.
+        part: Option<String>,
+    },
+
     /// A number literal in the template is not a valid number.
     #[error("invalid number literal '{literal}'{}", .part.as_deref().map(|p| format!(" in {p}")).unwrap_or_default())]
     InvalidLiteral {

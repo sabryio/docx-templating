@@ -123,6 +123,12 @@ pub enum Expression {
 
     /// A logical combination: `active and verified`, `draft or revised`.
     Logical(LogicalExpression),
+
+    /// An arithmetic operation: `price * quantity`, `subtotal + tax`.
+    Arithmetic(ArithmeticExpression),
+
+    /// Arithmetic negation: `-value`.
+    Negate(Box<Expression>),
 }
 
 /// A literal value written in a template expression.
@@ -214,6 +220,52 @@ pub enum LogicalOperator {
 
     /// `or`
     Or,
+}
+
+/// An arithmetic operation between two value expressions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArithmeticExpression {
+    /// The left operand.
+    pub left: Box<Expression>,
+
+    /// The arithmetic operator.
+    pub operator: ArithmeticOperator,
+
+    /// The right operand.
+    pub right: Box<Expression>,
+}
+
+/// An arithmetic operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArithmeticOperator {
+    /// `+`
+    Add,
+
+    /// `-`
+    Subtract,
+
+    /// `*`
+    Multiply,
+
+    /// `/`
+    Divide,
+
+    /// `%`
+    Remainder,
+}
+
+impl ArithmeticOperator {
+    /// The operator as it is written in a template.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArithmeticOperator::Add => "+",
+            ArithmeticOperator::Subtract => "-",
+            ArithmeticOperator::Multiply => "*",
+            ArithmeticOperator::Divide => "/",
+            ArithmeticOperator::Remainder => "%",
+        }
+    }
 }
 
 /// A value expression with a chain of filters.

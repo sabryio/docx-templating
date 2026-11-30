@@ -24,8 +24,8 @@ use crate::domain::plan::{Edit, InlineFragment, NodePath, Plan, TextTarget};
 use crate::filters::FilterRegistry;
 use crate::options::{LineBreakPolicy, MissingValuePolicy, TemplateOptions};
 use crate::syntax::ast::{
-    ComparisonOperator, Expression, FilterCall, ForNode, IfNode, Literal, LogicalOperator,
-    Node as AstNode, Path, PathSegment,
+    ArithmeticOperator, ComparisonOperator, Expression, FilterCall, ForNode, IfNode, Literal,
+    LogicalOperator, Node as AstNode, Path, PathSegment,
 };
 
 use super::conversion::{type_name, value_to_string};
@@ -749,13 +749,9 @@ impl<'a> Evaluator<'a> {
                 .map(|resolved| resolved.value().clone())),
             Expression::Literal(literal) => Ok(Some(self.literal_value(literal)?)),
             Expression::Filter(filter) => {
-                let Expression::Path(path) = filter.value.as_ref() else {
-                    return Err(self.invalid("a filter applies to a path"));
-                };
-                let mut value = match scope.resolve(path)? {
-                    Some(resolved) => resolved.value().clone(),
-                    None => Value::Null,
-                };
+                let mut value = self
+                    .evaluate_value(&filter.value, scope)?
+                    .unwrap_or(Value::Null);
                 for call in &filter.filters {
                     value = self.apply_filter(call, value)?;
                 }
@@ -796,6 +792,19 @@ impl<'a> Evaluator<'a> {
                     .evaluate_value(&logical.right, scope)?
                     .unwrap_or(Value::Null);
                 Ok(Some(Value::Bool(is_truthy(&right))))
+            }
+            Expression::Arithmetic(arithmetic) => {
+                let left = self
+                    .evaluate_value(&arithmetic.left, scope)?
+                    .unwrap_or(Value::Null);
+                let right = self
+                    .evaluate_value(&arithmetic.right, scope)?
+                    .unwrap_or(Value::Null);
+                Ok(Some(self.arithmetic(&left, arithmetic.operator, &right)?))
+            }
+            Expression::Negate(inner) => {
+                let value = self.evaluate_value(inner, scope)?.unwrap_or(Value::Null);
+                Ok(Some(self.negate(&value)?))
             }
         }
     }
@@ -866,6 +875,101 @@ impl<'a> Evaluator<'a> {
         }
     }
 
+    /// Apply an arithmetic operator to two values.
+    fn arithmetic(
+        &self,
+        left: &Value,
+        operator: ArithmeticOperator,
+        right: &Value,
+    ) -> Result<Value, RenderError> {
+        let (Value::Number(left), Value::Number(right)) = (left, right) else {
+            let actual = if matches!(left, Value::Number(_)) {
+                right
+            } else {
+                left
+            };
+            return Err(RenderError::ArithmeticType {
+                operator: operator.as_str().to_owned(),
+                actual: type_name(actual).to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            });
+        };
+
+        if matches!(
+            operator,
+            ArithmeticOperator::Divide | ArithmeticOperator::Remainder
+        ) && is_zero(right)
+        {
+            return Err(RenderError::DivisionByZero {
+                operator: operator.as_str().to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            });
+        }
+
+        if let (Some(left), Some(right)) = (left.as_i64(), right.as_i64())
+            && let Some(result) = integer_arithmetic(left, operator, right)
+        {
+            return Ok(Value::Number(result.into()));
+        }
+
+        let (Some(left), Some(right)) = (left.as_f64(), right.as_f64()) else {
+            return Err(RenderError::ArithmeticType {
+                operator: operator.as_str().to_owned(),
+                actual: "a number outside the supported range".to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            });
+        };
+
+        let result = match operator {
+            ArithmeticOperator::Add => left + right,
+            ArithmeticOperator::Subtract => left - right,
+            ArithmeticOperator::Multiply => left * right,
+            ArithmeticOperator::Divide => left / right,
+            ArithmeticOperator::Remainder => left % right,
+        };
+
+        let number = serde_json::Number::from_f64(result).ok_or_else(|| {
+            RenderError::ArithmeticOverflow {
+                operator: operator.as_str().to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            }
+        })?;
+        Ok(Value::Number(number))
+    }
+
+    /// Negate a number.
+    fn negate(&self, value: &Value) -> Result<Value, RenderError> {
+        let Value::Number(number) = value else {
+            return Err(RenderError::ArithmeticType {
+                operator: "-".to_owned(),
+                actual: type_name(value).to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            });
+        };
+
+        if let Some(integer) = number.as_i64()
+            && let Some(negated) = integer.checked_neg()
+        {
+            return Ok(Value::Number(negated.into()));
+        }
+
+        let Some(float) = number.as_f64() else {
+            return Err(RenderError::ArithmeticType {
+                operator: "-".to_owned(),
+                actual: "a number outside the supported range".to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            });
+        };
+
+        let number = serde_json::Number::from_f64(-float).ok_or_else(|| {
+            RenderError::ArithmeticOverflow {
+                operator: "-".to_owned(),
+                part: Some(self.bound.part().to_owned()),
+            }
+        })?;
+        Ok(Value::Number(number))
+    }
+
     /// Run one filter on a value.
     fn apply_filter(&self, call: &FilterCall, value: Value) -> Result<Value, RenderError> {
         let filter = self
@@ -888,11 +992,12 @@ impl<'a> Evaluator<'a> {
         scope: &EvalScope<'_>,
     ) -> Result<Vec<InlineFragment>, RenderError> {
         let path = match expression {
-            Expression::Path(path) => path,
+            Expression::Path(path) => Some(path),
             Expression::Filter(filter) => match filter.value.as_ref() {
-                Expression::Path(path) => path,
-                _ => return Err(self.invalid("a filter applies to a path")),
+                Expression::Path(path) => Some(path),
+                _ => None,
             },
+            Expression::Arithmetic(_) | Expression::Negate(_) => None,
             Expression::Literal(_) => {
                 return Err(self.unsupported_expression(
                     "a literal cannot be inserted on its own; write a path to a context value",
@@ -907,17 +1012,17 @@ impl<'a> Evaluator<'a> {
 
         let text = match self.evaluate_value(expression, scope)? {
             Some(value) => value_to_string(&value)?,
-            None => match self.options.missing {
-                MissingValuePolicy::Error => {
+            None => match (path, self.options.missing) {
+                (Some(path), MissingValuePolicy::Error) => {
                     return Err(RenderError::MissingValue {
                         path: format_path(path),
                         part: Some(self.bound.part().to_owned()),
                     });
                 }
-                MissingValuePolicy::Empty => String::new(),
-                MissingValuePolicy::KeepPlaceholder => {
+                (Some(path), MissingValuePolicy::KeepPlaceholder) => {
                     format!("{{{{{}}}}}", format_path(path))
                 }
+                _ => String::new(),
             },
         };
 
@@ -957,30 +1062,31 @@ impl<'a> Evaluator<'a> {
                 }),
             },
             Expression::Filter(filter) => {
-                let Expression::Path(path) = filter.value.as_ref() else {
-                    return Err(self.invalid("a filter applies to a path"));
-                };
-                let mut value = match scope.resolve(path)? {
-                    Some(resolved) => resolved.value().clone(),
-                    None => Value::Null,
-                };
-                for call in &filter.filters {
-                    value = self.apply_filter(call, value)?;
-                }
+                let value = self
+                    .evaluate_value(expression, scope)?
+                    .unwrap_or(Value::Null);
                 match value {
                     Value::Null => Ok(Iterable::Empty),
                     Value::Array(items) => Ok(Iterable::Owned(items)),
-                    other => Err(RenderError::ExpectedIterable {
-                        path: format_path(path),
-                        actual: type_name(&other).to_owned(),
-                        part: Some(self.bound.part().to_owned()),
-                    }),
+                    other => {
+                        let path = match filter.value.as_ref() {
+                            Expression::Path(path) => format_path(path),
+                            _ => "expression".to_owned(),
+                        };
+                        Err(RenderError::ExpectedIterable {
+                            path,
+                            actual: type_name(&other).to_owned(),
+                            part: Some(self.bound.part().to_owned()),
+                        })
+                    }
                 }
             }
             Expression::Not(_)
             | Expression::Comparison(_)
             | Expression::Logical(_)
-            | Expression::Literal(_) => {
+            | Expression::Literal(_)
+            | Expression::Arithmetic(_)
+            | Expression::Negate(_) => {
                 Err(self.unsupported_expression("only a path or a filtered path can be iterated"))
             }
         }
@@ -1187,6 +1293,41 @@ fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool 
         return left == right;
     }
     left == right
+}
+
+/// Whether a JSON number is zero.
+fn is_zero(number: &serde_json::Number) -> bool {
+    number.as_f64() == Some(0.0)
+}
+
+/// Compute an integer result, keeping integers exact when the operator allows.
+///
+/// Division stays an integer only when it divides evenly. Overflow returns
+/// `None`, so the caller can fall back to floating point instead of wrapping.
+fn integer_arithmetic(left: i64, operator: ArithmeticOperator, right: i64) -> Option<i64> {
+    match operator {
+        ArithmeticOperator::Add => left.checked_add(right),
+        ArithmeticOperator::Subtract => left.checked_sub(right),
+        ArithmeticOperator::Multiply => left.checked_mul(right),
+        ArithmeticOperator::Divide => {
+            if right == 0 {
+                None
+            } else if left.checked_rem(right) == Some(0) {
+                left.checked_div(right)
+            } else {
+                None
+            }
+        }
+        ArithmeticOperator::Remainder => {
+            if right == 0 {
+                None
+            } else if left == i64::MIN && right == -1 {
+                Some(0)
+            } else {
+                left.checked_rem(right)
+            }
+        }
+    }
 }
 
 /// Find the rows whose inline `for` loop clones the whole row.
